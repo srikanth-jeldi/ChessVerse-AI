@@ -22,6 +22,14 @@ public class DailyPlayReportService {
         "saved_review_viewed","mistake_bank_viewed","mistake_practice_completed",
         "chat_opened","chat_message_sent","ai_coach_question","feature_opened",
         "puzzles_viewed","mistake_practice_started","import_completed","club_puzzle_viewed");
+    private static final Map<String,String> EVENT_LABELS = Map.of(
+        "session_started", "Sign-in / guest authentication",
+        "game_started", "Game launch telemetry (partial coverage)",
+        "game_first_move", "Game first-move activity",
+        "game_completed", "Game completion activity",
+        "puzzle_first_move", "Puzzle first-move activity",
+        "puzzle_completed", "Puzzle completion activity"
+    );
     private final JdbcTemplate db;
     private final JavaMailSender mail;
     private final String from,to;
@@ -43,7 +51,7 @@ public class DailyPlayReportService {
             (rs,n)->rs.getTimestamp(1),day);
         if(sent!=null)return;
         List<Activity> rows=activity(day);
-        if(rows.isEmpty())return;
+
         var message=mail.createMimeMessage();
         var helper=new MimeMessageHelper(message,true,"UTF-8");
         helper.setFrom(from);helper.setTo(to);
@@ -52,6 +60,7 @@ public class DailyPlayReportService {
         helper.setText("Full day: "+day+" 00:00–24:00 IST.\nObserved active accounts: "+rows.size()
             +"\nAccounts making a game move: "+playing
             +"\nSee the attached account and event breakdown. Re-login is not required.\n"
+            +"A zero means no events were received for that row. Sign-ins are not app opens. Game launch telemetry only covers certain entry paths. "
             +"Counts are client-reported events, not unique games or verified play time. Offline/failed telemetry and older builds may be missing. "
             +"First-move events count board visits/attempts; completion may belong to a game started on another day. "
             +"Guests without a real email are shown without an email. No passwords or tokens are included.");
@@ -91,10 +100,15 @@ public class DailyPlayReportService {
         try(var book=new XSSFWorkbook();var out=new ByteArrayOutputStream()) {
             var summary=book.createSheet("Summary");
             summary.createRow(0).createCell(0).setCellValue("Activity date (IST): "+day);
-            var head=summary.createRow(1);head.createCell(0).setCellValue("Event");head.createCell(1).setCellValue("Accounts");head.createCell(2).setCellValue("Events");
-            int r=2;for(String event:EVENTS){var row=summary.createRow(r++);row.createCell(0).setCellValue(event);
+            var head=summary.createRow(1);head.createCell(0).setCellValue("Recorded activity");head.createCell(1).setCellValue("Distinct accounts");head.createCell(2).setCellValue("Events received");
+            int r=2;for(String event:EVENTS){var row=summary.createRow(r++);row.createCell(0).setCellValue(EVENT_LABELS.getOrDefault(event,event));
                 row.createCell(1).setCellValue(rows.stream().filter(a->a.counts.getOrDefault(event,0L)>0).count());
                 row.createCell(2).setCellValue(rows.stream().mapToLong(a->a.counts.getOrDefault(event,0L)).sum());}
+            summary.createRow(r++).createCell(0).setCellValue("Accounts with any recorded activity: "+rows.size());
+            summary.createRow(r++).createCell(0).setCellValue("Accounts making a game move: "+rows.stream()
+                .filter(a->a.counts.getOrDefault("game_first_move",0L)>0).count());
+            summary.createRow(r++).createCell(0).setCellValue("0 = no events received. Sign-in counts do not measure app opens.");
+            summary.createRow(r++).createCell(0).setCellValue("First-move and completion events do not measure unique games.");
             var sheet=book.createSheet("Player activity");sheet.createFreezePane(0,1);
             List<String> headers=new ArrayList<>(List.of("Account ID","Display name","Username","Email (if available)","First activity IST","Last activity IST"));headers.addAll(EVENTS);
             var h=sheet.createRow(0);for(int i=0;i<headers.size();i++)h.createCell(i).setCellValue(headers.get(i));
