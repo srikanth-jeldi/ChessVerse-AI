@@ -738,22 +738,36 @@ class _TurnBanner extends StatelessWidget {
 }
 
 class OnlineReconnectCountdown extends StatelessWidget {
-  const OnlineReconnectCountdown({required this.secondsRemaining, super.key});
+  const OnlineReconnectCountdown({
+    required this.secondsRemaining,
+    this.checkInSecondsRemaining,
+    super.key,
+  });
 
   final int secondsRemaining;
+  final int? checkInSecondsRemaining;
 
   @override
   Widget build(BuildContext context) {
     final bool finalising = secondsRemaining <= 0;
+    final int? checkIn = checkInSecondsRemaining;
+    final int displaySeconds =
+        (checkIn != null && checkIn > 0 && !finalising
+                ? checkIn
+                : secondsRemaining)
+            .clamp(0, 300);
+    final String label = finalising
+        ? 'FINALISING RESULT'
+        : checkIn == 0
+        ? 'GRACE PERIOD'
+        : 'WAITING FOR OPPONENT';
     final String countdown =
-        '${(secondsRemaining.clamp(0, 300) ~/ 60).toString().padLeft(2, '0')}:${(secondsRemaining.clamp(0, 300) % 60).toString().padLeft(2, '0')}';
+        '${(displaySeconds ~/ 60).toString().padLeft(2, '0')}:${(displaySeconds % 60).toString().padLeft(2, '0')}';
     return IgnorePointer(
       child: Center(
         child: Semantics(
           liveRegion: true,
-          label: finalising
-              ? 'Opponent reconnect window ended. Finalising result.'
-              : 'Waiting for opponent. $secondsRemaining seconds remaining.',
+          label: '${uiText(context, label)} $countdown',
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: const Color(0xF20A1D2C),
@@ -777,13 +791,15 @@ class OnlineReconnectCountdown extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 11),
-                  UiText(
-                    finalising ? 'FINALISING RESULT' : 'WAITING FOR OPPONENT',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w900,
-                      letterSpacing: .7,
+                  Flexible(
+                    child: UiText(
+                      label,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: .7,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 14),

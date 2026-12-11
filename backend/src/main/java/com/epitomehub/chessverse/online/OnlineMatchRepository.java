@@ -83,9 +83,16 @@ interface OnlineMatchRepository extends JpaRepository<OnlineMatch, UUID> {
     @Query("""
             select match from OnlineMatch match
             where match.status = 'ACTIVE'
-              and (match.whiteDisconnectedAt <= :cutoff or match.blackDisconnectedAt <= :cutoff)
+              and (
+                (match.tournamentName is not null and match.turnStartedAt is null
+                  and match.startedAt <= :checkInCutoff
+                  and (match.whiteDisconnectedAt is not null or match.blackDisconnectedAt is not null))
+                or ((match.tournamentName is null or match.turnStartedAt is not null)
+                  and (match.whiteDisconnectedAt <= :cutoff or match.blackDisconnectedAt <= :cutoff))
+              )
             """)
-    List<OnlineMatch> lockExpiredDisconnects(@Param("cutoff") Instant cutoff);
+    List<OnlineMatch> lockExpiredDisconnects(@Param("cutoff") Instant cutoff,
+                                             @Param("checkInCutoff") Instant checkInCutoff);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""

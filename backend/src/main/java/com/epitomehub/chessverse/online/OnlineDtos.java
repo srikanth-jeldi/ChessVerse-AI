@@ -81,6 +81,7 @@ final class OnlineDtos {
             Instant turnStartedAt,
             String disconnectedColor,
             Instant disconnectDeadline,
+            Instant tournamentGraceStartsAt,
             String result,
             String resultReason,
             String drawOfferedByColor,
@@ -121,6 +122,7 @@ final class OnlineDtos {
                     match.turnStartedAt,
                     disconnectedColor(match),
                     disconnectDeadline(match),
+                    tournamentGraceStartsAt(match),
                     match.result,
                     match.resultReason,
                     colorOf(match, match.drawOfferedBy),
@@ -149,6 +151,7 @@ final class OnlineDtos {
                     base.whitePlayerPhotoUrl, base.blackPlayerPhotoUrl, base.fen,
                     base.moves, base.whiteTimeMs, base.blackTimeMs, base.serverNow,
                     base.turnStartedAt, base.disconnectedColor, base.disconnectDeadline,
+                    base.tournamentGraceStartsAt,
                     base.result, base.resultReason, null, false, null, null, null,
                     base.createdAt, base.startedAt, base.finishedAt, base.durationSeconds,
                     base.updatedAt, base.tournamentName, base.tournamentRound,
@@ -194,6 +197,12 @@ final class OnlineDtos {
                     && match.status == OnlineMatchStatus.ACTIVE) disconnectedAt = match.startedAt;
             return disconnectedAt == null
                     ? null : disconnectedAt.plus(OnlineMatchService.disconnectGrace(match));
+        }
+
+        private static Instant tournamentGraceStartsAt(OnlineMatch match) {
+            if (match.status != OnlineMatchStatus.ACTIVE || match.tournamentName == null
+                    || match.turnStartedAt != null || match.startedAt == null) return null;
+            return match.startedAt.plus(OnlineMatchService.TOURNAMENT_CHECK_IN);
         }
     }
 }

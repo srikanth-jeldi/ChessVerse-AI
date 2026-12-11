@@ -27,7 +27,8 @@ public class OnlineMatchService {
     // minute to reconnect before awarding the game to the opponent.
     // 30-second reconnect window plus a final 15-second network allowance.
     static final Duration DISCONNECT_GRACE = Duration.ofSeconds(45);
-    static final Duration TOURNAMENT_ATTENDANCE_GRACE = Duration.ofMinutes(5);
+    static final Duration TOURNAMENT_CHECK_IN = Duration.ofSeconds(30);
+    static final Duration TOURNAMENT_ATTENDANCE_WINDOW = TOURNAMENT_CHECK_IN.plusSeconds(30);
     static final Duration TOURNAMENT_RECONNECT_GRACE = Duration.ofMinutes(2);
     static final Duration TOURNAMENT_ROUND_LIMIT = Duration.ofMinutes(15);
 
@@ -465,7 +466,8 @@ public class OnlineMatchService {
     @Transactional
     public List<UUID> finishExpiredDisconnects() {
         Instant now = Instant.now();
-        List<OnlineMatch> expired = matches.lockExpiredDisconnects(now.minus(DISCONNECT_GRACE));
+        List<OnlineMatch> expired = matches.lockExpiredDisconnects(
+                now.minus(DISCONNECT_GRACE), now.minus(TOURNAMENT_ATTENDANCE_WINDOW));
         List<UUID> finished = new ArrayList<>();
         for (OnlineMatch match : expired) {
             reconcileClock(match, now);
@@ -478,7 +480,7 @@ public class OnlineMatchService {
 
     static Duration disconnectGrace(OnlineMatch match) {
         return match.tournamentName == null ? DISCONNECT_GRACE
-                : match.turnStartedAt == null ? TOURNAMENT_ATTENDANCE_GRACE : TOURNAMENT_RECONNECT_GRACE;
+                : match.turnStartedAt == null ? TOURNAMENT_ATTENDANCE_WINDOW : TOURNAMENT_RECONNECT_GRACE;
     }
 
     private boolean reconcileExpiredDisconnect(OnlineMatch match, Instant now) {

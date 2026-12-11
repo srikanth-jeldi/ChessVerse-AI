@@ -303,7 +303,7 @@ class OnlineMatchServiceTest {
     void expiredDisconnectedPlayerLosesMatch() {
         OnlineMatch match = activeMatch();
         match.blackDisconnectedAt = java.time.Instant.now().minusSeconds(61);
-        when(repository.lockExpiredDisconnects(any())).thenReturn(java.util.List.of(match));
+        when(repository.lockExpiredDisconnects(any(), any())).thenReturn(java.util.List.of(match));
 
         java.util.List<UUID> finished = service.finishExpiredDisconnects();
 
@@ -319,7 +319,7 @@ class OnlineMatchServiceTest {
         OnlineMatch match = activeMatch();
         match.tournamentName = "Hyderabad Royal Cup";
         match.turnStartedAt = null;
-        match.startedAt = java.time.Instant.now().minusSeconds(60);
+        match.startedAt = java.time.Instant.now().minusSeconds(45);
         match.whiteDisconnectedAt = match.startedAt;
         match.blackDisconnectedAt = match.startedAt;
         when(repository.lockById(match.id)).thenReturn(Optional.of(match));
@@ -327,7 +327,10 @@ class OnlineMatchServiceTest {
         service.markConnected(match.id, white.id());
         assertNull(match.turnStartedAt);
         assertThrows(OnlineMatchException.class, () -> service.move(white, match.id, "e2e4", 0));
-        assertEquals(whiteClock, service.get(white, match.id).whiteTimeMs());
+        var waiting = service.get(white, match.id);
+        assertEquals(whiteClock, waiting.whiteTimeMs());
+        assertEquals(match.startedAt.plusSeconds(30), waiting.tournamentGraceStartsAt());
+        assertEquals(match.startedAt.plusSeconds(60), waiting.disconnectDeadline());
         service.markConnected(match.id, black.id());
         assertNotNull(match.turnStartedAt);
         assertEquals(whiteClock, match.whiteTimeMs);
@@ -338,7 +341,7 @@ class OnlineMatchServiceTest {
         OnlineMatch match = activeMatch();
         match.tournamentName = "Hyderabad Royal Cup";
         match.turnStartedAt = null;
-        match.startedAt = java.time.Instant.now().minusSeconds(301);
+        match.startedAt = java.time.Instant.now().minusSeconds(60);
         match.whiteDisconnectedAt = null;
         match.blackDisconnectedAt = java.time.Instant.now();
         when(repository.lockById(match.id)).thenReturn(Optional.of(match));
@@ -353,7 +356,7 @@ class OnlineMatchServiceTest {
         OnlineMatch match = activeMatch();
         match.tournamentName = "Hyderabad Royal Cup";
         match.blackDisconnectedAt = java.time.Instant.now().minusSeconds(46);
-        when(repository.lockExpiredDisconnects(any())).thenReturn(java.util.List.of(match));
+        when(repository.lockExpiredDisconnects(any(), any())).thenReturn(java.util.List.of(match));
         service.finishExpiredDisconnects();
         assertEquals(OnlineMatchStatus.ACTIVE, match.status);
     }
@@ -372,9 +375,11 @@ class OnlineMatchServiceTest {
     void presentTournamentPlayerReceivesWalkoverAfterAttendanceWindow() {
         OnlineMatch match = activeMatch();
         match.tournamentName = "Hyderabad Royal Cup";
+        match.turnStartedAt = null;
+        match.startedAt = java.time.Instant.now().minusSeconds(60);
         match.whiteDisconnectedAt = null;
-        match.blackDisconnectedAt = java.time.Instant.now().minusSeconds(121);
-        when(repository.lockExpiredDisconnects(any())).thenReturn(java.util.List.of(match));
+        match.blackDisconnectedAt = java.time.Instant.now();
+        when(repository.lockExpiredDisconnects(any(), any())).thenReturn(java.util.List.of(match));
 
         service.finishExpiredDisconnects();
 
@@ -420,7 +425,7 @@ class OnlineMatchServiceTest {
         match.tournamentName = "Hyderabad Royal Cup";
         match.whiteDisconnectedAt = java.time.Instant.now().minusSeconds(121);
         match.blackDisconnectedAt = java.time.Instant.now().minusSeconds(121);
-        when(repository.lockExpiredDisconnects(any())).thenReturn(java.util.List.of(match));
+        when(repository.lockExpiredDisconnects(any(), any())).thenReturn(java.util.List.of(match));
 
         service.finishExpiredDisconnects();
 

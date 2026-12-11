@@ -40,6 +40,7 @@ class OnlineMatchDto {
     this.turnStartedAt,
     this.disconnectedColor,
     this.disconnectDeadline,
+    this.tournamentGraceStartsAt,
     this.result,
     this.resultReason,
     this.drawOfferedByColor,
@@ -76,6 +77,7 @@ class OnlineMatchDto {
   final DateTime? turnStartedAt;
   final String? disconnectedColor;
   final DateTime? disconnectDeadline;
+  final DateTime? tournamentGraceStartsAt;
   final String? result;
   final String? resultReason;
   final String? drawOfferedByColor;
@@ -123,12 +125,19 @@ class OnlineMatchDto {
       disconnectedColor != null &&
       disconnectedColor!.toUpperCase() != yourColor.toUpperCase();
 
-  int get disconnectSecondsRemaining {
-    final DateTime? deadline = disconnectDeadline;
+  int get disconnectSecondsRemaining =>
+      _secondsUntil(disconnectDeadline).clamp(0, isTournamentMatch ? 300 : 45);
+
+  int? get tournamentCheckInSecondsRemaining {
+    final DateTime? graceStartsAt = tournamentGraceStartsAt;
+    if (!awaitingTournamentPlayers || graceStartsAt == null) return null;
+    return _secondsUntil(graceStartsAt);
+  }
+
+  int _secondsUntil(DateTime? deadline) {
     final DateTime reference = serverNow ?? DateTime.now().toUtc();
-    if (deadline == null) return 0;
-    return ((deadline.difference(reference).inMilliseconds + 999) ~/ 1000)
-        .clamp(0, isTournamentMatch ? 300 : 45);
+    if (deadline == null || !deadline.isAfter(reference)) return 0;
+    return (deadline.difference(reference).inMicroseconds + 999999) ~/ 1000000;
   }
 
   factory OnlineMatchDto.fromJson(Map<String, dynamic> json) {
@@ -158,6 +167,9 @@ class OnlineMatchDto {
       disconnectedColor: json['disconnectedColor'] as String?,
       disconnectDeadline: DateTime.tryParse(
         json['disconnectDeadline'] as String? ?? '',
+      ),
+      tournamentGraceStartsAt: DateTime.tryParse(
+        json['tournamentGraceStartsAt'] as String? ?? '',
       ),
       result: json['result'] as String?,
       resultReason: json['resultReason'] as String?,

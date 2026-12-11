@@ -2163,6 +2163,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                           child: OnlineReconnectCountdown(
                             secondsRemaining:
                                 _onlineMatch!.disconnectSecondsRemaining,
+                            checkInSecondsRemaining:
+                                _onlineMatch!.tournamentCheckInSecondsRemaining,
                           ),
                         ),
                       if (_signedIn &&
@@ -6038,8 +6040,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           previous.drawOfferedByColor != match.drawOfferedByColor ||
           previous.rematchMatchId != match.rematchMatchId ||
           previous.rematchRequestedByYou != match.rematchRequestedByYou;
+      final bool opponentWaitChanged =
+          previous.awaitingTournamentPlayers != match.awaitingTournamentPlayers ||
+          previous.opponentDisconnected != match.opponentDisconnected ||
+          (match.opponentDisconnected &&
+              (previous.disconnectSecondsRemaining !=
+                      match.disconnectSecondsRemaining ||
+                  previous.tournamentCheckInSecondsRemaining !=
+                      match.tournamentCheckInSecondsRemaining));
       _onlineMatch = match;
-      if (clockNeedsSync || lifecycleChanged) {
+      if (clockNeedsSync || lifecycleChanged || opponentWaitChanged) {
         setState(() {
           if (clockNeedsSync) {
             _whiteSeconds = serverWhiteSeconds;

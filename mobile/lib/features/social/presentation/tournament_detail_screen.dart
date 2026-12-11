@@ -293,7 +293,7 @@ class TournamentDetailContent extends StatelessWidget {
                         ),
                       ),
                   const UiText(
-                    'Enter your board within 5 minutes of pairing. Clocks start when both players arrive. During play, reconnect within 2 minutes; your clock keeps running.',
+                    'Join your match within 30 seconds of pairing. You have a 30-second grace period. Clocks start when both players join. During play, you have 2 minutes to reconnect and your clock keeps running.',
                   ),
                   const SizedBox(height: 12),
                   _RegistrationPanel(
@@ -1251,7 +1251,7 @@ class _OfficialRules extends StatelessWidget {
       'Moves and clocks are server-authoritative; only legal moves are accepted.',
       'No engines, outside assistance, account sharing or intentional connection abuse.',
       'Keep a stable connection and return promptly if your network drops.',
-      'Enter your board within 5 minutes of pairing. Clocks start when both players arrive. During play, reconnect within 2 minutes; your clock keeps running.',
+      'Join your match within 30 seconds of pairing. You have a 30-second grace period. Clocks start when both players join. During play, you have 2 minutes to reconnect and your clock keeps running.',
     ];
     return Container(
       padding: const EdgeInsets.all(18),
