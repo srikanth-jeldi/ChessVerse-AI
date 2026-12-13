@@ -1406,7 +1406,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         if (didPop) return;
         if (dismissResultFirst) {
           if (_gameMode == GameMode.daily && _dailyCompletedToday) {
-            DesktopNavigationBridge.open(context, 0);
+            _leaveGame();
             return;
           }
           setState(() => _resultVisible = false);
@@ -1500,13 +1500,24 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         onlineBoardLocked || !_showMoveHints || _selectedSquare == null
         ? <String>{}
         : _legalTargetsFor(_selectedSquare!).toSet();
+    final bool showDailyCelebration = _showDailyCompletionCelebration;
+    final bool showMatchCelebration =
+        _signedIn &&
+        !_isTacticsMode &&
+        _gameResultTitle != null &&
+        !_resultVisible &&
+        (_resultCelebrationTimer?.isActive ?? false) &&
+        (_gameMode == GameMode.local || _resultScoreLabel() == '1 - 0') &&
+        !_gameResultTitle!.toLowerCase().contains('draw') &&
+        !_gameResultTitle!.toLowerCase().contains('challenge missed');
 
     return Scaffold(
       bottomNavigationBar:
           _signedIn &&
               !widget.spectatorMode &&
               _gameResultTitle != null &&
-              !_resultVisible
+              !_resultVisible &&
+              !showDailyCelebration
           ? (_isTacticsMode
                 ? _buildCompletedChallengeActions()
                 : _buildCompletedGameActions())
@@ -2215,7 +2226,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                             onDismiss: () async {
                               if (_gameMode == GameMode.daily &&
                                   _dailyCompletedToday) {
-                                DesktopNavigationBridge.open(context, 0);
+                                _leaveGame();
                                 return;
                               }
                               setState(() => _resultVisible = false);
@@ -2270,17 +2281,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                                   },
                           ),
                         ),
-                      if (_signedIn &&
-                          !_isTacticsMode &&
-                          _gameResultTitle != null &&
-                          !_resultVisible &&
-                          (_resultCelebrationTimer?.isActive ?? false) &&
-                          (_gameMode == GameMode.local ||
-                              _resultScoreLabel() == '1 - 0') &&
-                          !_gameResultTitle!.toLowerCase().contains('draw') &&
-                          !_gameResultTitle!.toLowerCase().contains(
-                            'challenge missed',
-                          ))
+                      if (showDailyCelebration || showMatchCelebration)
                         Positioned(
                           // On desktop the board and coach share the body. The
                           // completion badge belongs over the board, so centre
@@ -2291,9 +2292,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                           left: 0,
                           right: wide ? widePanelWidth + 50 : 0,
                           child: OnlineVictoryCelebration(
+                            key: showDailyCelebration
+                                ? const ValueKey('daily-completion-celebration')
+                                : null,
                             winnerAtTop: true,
-                            title: _resultDisplayTitle(),
-                            showTitle: false,
+                            title: showDailyCelebration
+                                ? uiText(context, 'Challenge completed')
+                                : _resultDisplayTitle(),
+                            showTitle: showDailyCelebration,
+                            titleAlignment: const Alignment(0, -.72),
                           ),
                         ),
                       if (_gameResultTitle == 'Draw' && !_resultVisible)
@@ -3211,28 +3218,37 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     '${dailyChallengeDateKey(LocalGameArchive.dailyPuzzleDateForAttempt(DateTime.now()))}-',
   );
 
+  bool get _showDailyCompletionCelebration =>
+      _gameMode == GameMode.daily &&
+      _dailyCompletedToday &&
+      (_resultCelebrationTimer?.isActive ?? false);
+
   void _completeDailyChallenge() {
-    if (!_isCurrentDailyPuzzle()) return;
-    final bool firstCompletion = !_dailyCompletedToday;
-    if (firstCompletion) {
-      _dailyCompletedToday = true;
-      LocalGameArchive.markDailyChallengeComplete(
-        _dailyChallenge.id,
-        moves: _moves.reversed.toList(),
-      );
-    }
+    if (_dailyCompletedToday || !_isCurrentDailyPuzzle()) return;
+    _dailyCompletedToday = true;
+    LocalGameArchive.markDailyChallengeComplete(
+      _dailyChallenge.id,
+      moves: _moves.reversed.toList(),
+    );
     _gameResultTitle = 'Challenge complete';
     final int streak = LocalGameArchive.stats().dailyStreak;
     final reward = dailyPuzzleRewardCoins(streak);
     _gameResultDetail =
         '$streak ${streak == 1 ? 'day' : 'days'} streak. ${_dailyUnlockMessage()}';
-    _resultVisible = true;
+    _resultVisible = false;
     _coachNote =
         '${UiCopy.text('Challenge complete')} · $streak · $reward ${UiCopy.text('Coins')}';
-    if (firstCompletion) {
-      _archiveFinishedGame();
-      unawaited(ChessSoundService.instance.checkmate());
-    }
+    _archiveFinishedGame();
+    unawaited(ChessSoundService.instance.checkmate());
+    _resultCelebrationTimer?.cancel();
+    _resultCelebrationTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      setState(() => _resultCelebrationTimer = null);
+      if (ModalRoute.of(context)?.isCurrent == true &&
+          Navigator.of(context).canPop()) {
+        _leaveGame();
+      }
+    });
   }
 
   void _completePuzzle() {
@@ -3518,7 +3534,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           promotionWhite = piece.white;
           _coachNote = 'Choose a promotion coin for $square.';
         } else {
-          _coachNote = _gameStateNote(!piece.white, fallback: _coachNote);
+          if (!puzzleWrongMove) {
+            _coachNote = _gameStateNote(!piece.white, fallback: _coachNote);
+          }
           if (_gameResultTitle == null) {
             _coachNote = '$moveFeedback $_coachNote';
           }
@@ -4506,7 +4524,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   }
 
   void _reset({bool confirmed = false}) async {
-    if (_draftConflict) return;
+    if (_draftConflict || _showDailyCompletionCelebration) return;
     _resultCelebrationTimer?.cancel();
     if (!confirmed &&
         _gameMode == GameMode.computer &&

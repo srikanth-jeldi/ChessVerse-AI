@@ -1387,7 +1387,7 @@ class _SplashGateState extends State<SplashGate> {
     );
   }
 
-  void _showDailyChallenge(BuildContext context) {
+  void _showDailyChallenge(BuildContext context, {bool openPuzzle = false}) {
     _push(
       context,
       DailyChallengeScreen(
@@ -1399,13 +1399,17 @@ class _SplashGateState extends State<SplashGate> {
         onOpenPuzzles: () => _closeSettingsAndSelect(context, 2),
       ),
     );
+    if (openPuzzle) unawaited(_openGame(context, GameMode.daily));
   }
 
   void _showDailyStreak(BuildContext context) {
     _push(
       context,
       DailyStreakScreen(
-        onPractice: () => _openGame(context, GameMode.daily),
+        onPractice: () {
+          Navigator.of(context).pop();
+          _showDailyChallenge(context, openPuzzle: true);
+        },
         onOpenChallenge: () {
           Navigator.of(context).pop();
           _showDailyChallenge(context);

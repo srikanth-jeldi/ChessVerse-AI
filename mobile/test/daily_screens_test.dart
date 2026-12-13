@@ -3,7 +3,10 @@ import 'package:chessverse_ai/core/local_game_archive.dart';
 import 'package:chessverse_ai/core/widgets/desktop_app_sidebar.dart';
 import 'package:chessverse_ai/features/daily_challenge/presentation/daily_challenge_screen.dart';
 import 'package:chessverse_ai/features/daily_challenge/widgets/daily_puzzle_streak.dart';
+import 'package:chessverse_ai/features/puzzles/domain/puzzle_catalog.dart';
 import 'package:chessverse_ai/features/puzzles/presentation/puzzle_academy_screen.dart';
+import 'package:chessverse_ai/main.dart'
+    show ChessBoard, GameMode, GameResultOverlay, GameScreen, PromotionChoice;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -12,6 +15,85 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('daily checkmate holds the final board for five seconds', (
+    tester,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.runAsync(LocalGameArchive.init);
+    addTearDown(LocalGameArchive.clearDeviceUserData);
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => DailyChallengeScreen(
+            onPlay: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const GameScreen(
+                  initiallySignedIn: true,
+                  useRemoteEngine: false,
+                  initialGameMode: GameMode.daily,
+                ),
+              ),
+            ),
+            onOpenStreak: () {},
+            onOpenPuzzles: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Play Daily Challenge'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+
+    final puzzle = dailyPuzzleForDate(
+      LocalGameArchive.dailyPuzzleDateForAttempt(DateTime.now()),
+    );
+    for (var ply = 0; ply < puzzle.solution.length; ply += 2) {
+      final move = puzzle.solution[ply];
+      await tester.tap(find.byKey(ValueKey('square-${move.substring(0, 2)}')));
+      await tester.pump();
+      await tester.tap(find.byKey(ValueKey('square-${move.substring(2, 4)}')));
+      await tester.pump();
+      if (move.length == 5) {
+        await tester.pump(const Duration(milliseconds: 300));
+        final choice = find.byWidgetPredicate(
+          (widget) =>
+              widget is PromotionChoice &&
+              widget.piece.code.toLowerCase() == move[4],
+        );
+        await tester.tap(choice);
+        await tester.pump();
+      }
+      if (ply + 1 < puzzle.solution.length) {
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+    }
+
+    final celebration = find.byKey(
+      const ValueKey('daily-completion-celebration'),
+    );
+    final board = find.byType(ChessBoard);
+    final finalBoard = tester.widget<ChessBoard>(board);
+    final checkedKing = finalBoard.checkedKingSquare;
+    expect(checkedKing, isNotNull);
+    expect(celebration, findsOneWidget);
+    expect(find.text('CHALLENGE COMPLETED'), findsOneWidget);
+    expect(find.byType(GameResultOverlay), findsNothing);
+    expect(LocalGameArchive.isDailyChallengeLockedAt(DateTime.now()), isTrue);
+
+    await tester.pump(const Duration(milliseconds: 4999));
+    expect(celebration, findsOneWidget);
+    expect(tester.widget<ChessBoard>(board).pieces, finalBoard.pieces);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pumpAndSettle();
+    expect(board, findsNothing);
+    expect(find.text('Next puzzle in'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d{2}:\d{2}:\d{2}$')), findsOneWidget);
+  });
 
   test('24-hour attempt survives midnight and reopening', () async {
     FlutterSecureStorage.setMockInitialValues({});

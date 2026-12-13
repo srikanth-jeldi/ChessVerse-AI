@@ -829,12 +829,14 @@ class OnlineVictoryCelebration extends StatefulWidget {
     required this.winnerAtTop,
     required this.title,
     this.showTitle = true,
+    this.titleAlignment = Alignment.center,
     super.key,
   });
 
   final bool winnerAtTop;
   final String title;
   final bool showTitle;
+  final Alignment titleAlignment;
 
   @override
   State<OnlineVictoryCelebration> createState() =>
@@ -846,7 +848,17 @@ class _OnlineVictoryCelebrationState extends State<OnlineVictoryCelebration>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 2400),
-  )..repeat();
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+    } else if (!_controller.isAnimating) {
+      _controller.repeat();
+    }
+  }
 
   @override
   void dispose() {
@@ -862,12 +874,14 @@ class _OnlineVictoryCelebrationState extends State<OnlineVictoryCelebration>
           ? TweenAnimationBuilder<double>(
               key: ValueKey<String>('victory-title-${widget.title}'),
               tween: Tween<double>(begin: .35, end: 1),
-              duration: const Duration(milliseconds: 950),
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 950),
               curve: Curves.elasticOut,
               builder: (BuildContext context, double scale, Widget? child) =>
                   Transform.scale(scale: scale, child: child),
               child: Align(
-                alignment: Alignment.center,
+                alignment: widget.titleAlignment,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
@@ -892,13 +906,16 @@ class _OnlineVictoryCelebrationState extends State<OnlineVictoryCelebration>
                           color: Color(0xFF07131E),
                         ),
                         const SizedBox(width: 9),
-                        Text(
-                          widget.title.toUpperCase(),
-                          style: const TextStyle(
-                            color: Color(0xFF07131E),
-                            fontSize: 20,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 1.1,
+                        Flexible(
+                          child: Text(
+                            widget.title.toUpperCase(),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Color(0xFF07131E),
+                              fontSize: 20,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 1.1,
+                            ),
                           ),
                         ),
                       ],
@@ -910,14 +927,15 @@ class _OnlineVictoryCelebrationState extends State<OnlineVictoryCelebration>
           : null,
       builder: (BuildContext context, Widget? child) => Stack(
         children: <Widget>[
-          Positioned.fill(
-            child: CustomPaint(
-              painter: _VictoryFireworksPainter(
-                progress: _controller.value,
-                winnerAtTop: widget.winnerAtTop,
+          if (!MediaQuery.disableAnimationsOf(context))
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _VictoryFireworksPainter(
+                  progress: _controller.value,
+                  winnerAtTop: widget.winnerAtTop,
+                ),
               ),
             ),
-          ),
           ?child,
         ],
       ),
