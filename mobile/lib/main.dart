@@ -58,6 +58,7 @@ import 'core/widgets/ai_language_picker.dart';
 import 'core/widgets/desktop_app_sidebar.dart';
 import 'core/widgets/network_status_layer.dart';
 import 'core/widgets/live_voice_toggle.dart';
+import 'core/widgets/wait_for_current_route.dart';
 import 'core/widgets/coin_balance_badge.dart';
 import 'core/desktop_navigation_bridge.dart';
 import 'features/auth/data/auth_api.dart';
@@ -836,7 +837,12 @@ class _SplashGateState extends State<SplashGate> {
     }
   }
 
-  Future<void> _showBadgeCelebration(RewardBadge badge, int coins) {
+  Future<void> _showBadgeCelebration(RewardBadge badge, int coins) async {
+    // Rewards are credited immediately, but their dialog belongs to the home
+    // route. Covering a finishing game cancels its route-scoped victory voice.
+    // Also avoid interrupting a move, a lesson, or another open screen.
+    if (!await waitForCurrentRoute(context,
+        isValid: () => mounted && _stage == _RootStage.home)) return;
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
