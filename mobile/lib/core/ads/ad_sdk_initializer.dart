@@ -46,7 +46,9 @@ abstract final class AdSdkInitializer {
     // The next foreground/network request retries; no device model is blocked.
     if (!_canRequest) return Future<bool>.value(false);
     if (_ready.value) return Future<bool>.value(true);
-    return _initialization ??= _initialize();
+    return _initialization ??= _initialize().whenComplete(() {
+      _initialization = null;
+    });
   }
 
   static bool get _canRequest {
@@ -66,10 +68,7 @@ abstract final class AdSdkInitializer {
         // test ads when this debug build explicitly opts in above.
         if (suppress == null || (suppress && !debugTestAds)) return false;
       }
-      if (!_canRequest) {
-        _initialization = null;
-        return false;
-      }
+      if (!_canRequest) return false;
       // Future.timeout does not cancel Android's initialization. Reuse that
       // operation after a caller times out instead of starting it again.
       waitingForNative = true;
@@ -81,7 +80,6 @@ abstract final class AdSdkInitializer {
       // Release this caller after eight seconds, but retain the one native
       // operation and notify mounted slots if it completes later. A separate
       // deadline still reports genuinely stalled initialization.
-      _initialization = null;
       if (waitingForNative) {
         AppDiagnostics.log('ad_sdk_wait_deferred');
       } else {
@@ -95,8 +93,7 @@ abstract final class AdSdkInitializer {
       }
       return false;
     } on Object catch (error, stack) {
-      // Let a later explicit ad request retry after transient SDK failures.
-      _initialization = null;
+      // A later explicit request can retry after a transient failure.
       if (!waitingForNative) {
         unawaited(
           AppDiagnostics.recordError(

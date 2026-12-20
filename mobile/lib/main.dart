@@ -497,6 +497,19 @@ class _SplashGateState extends State<SplashGate> {
   }
 
   Future<void> _restoreSession({required bool forceFreshLogin}) async {
+    try {
+      await _restoreSessionInternal(forceFreshLogin: forceFreshLogin);
+    } on Object catch (error, stack) {
+      // Storage or profile restoration can fail after the initial read too.
+      // Never leave the first screen waiting on an uncaught background task.
+      unawaited(AppDiagnostics.recordError(
+        error, stack, reason: 'Session restoration failed',
+      ));
+      if (mounted) setState(() => _stage = _RootStage.onboarding);
+    }
+  }
+
+  Future<void> _restoreSessionInternal({required bool forceFreshLogin}) async {
     // LocalGameArchive starts after the first frame. Bound the wait so a slow
     // device/keystore can never leave the app permanently on its loader.
     try {
@@ -506,7 +519,7 @@ class _SplashGateState extends State<SplashGate> {
     }
     if (forceFreshLogin) {
       try {
-        await _sessionStore.clear();
+        await _sessionStore.clear().timeout(const Duration(seconds: 6));
       } on Object {
         // Continue to authentication even if browser storage cannot be cleared.
       }
@@ -518,13 +531,18 @@ class _SplashGateState extends State<SplashGate> {
 
     StoredAuthSession? session;
     try {
-      session = await _sessionStore.read(allowRefresh: true);
+      session = await _sessionStore.read(allowRefresh: true)
+          .timeout(const Duration(seconds: 6));
+    } on TimeoutException {
+      // A slow read does not establish that the saved session is invalid.
+      if (mounted) setState(() => _stage = _RootStage.onboarding);
+      return;
     } on Object {
       // Browser privacy modes and damaged secure-storage state can reject the
       // read. Treat that exactly like a signed-out launch instead of leaving
       // the loading screen visible forever.
       try {
-        await _sessionStore.clear();
+        await _sessionStore.clear().timeout(const Duration(seconds: 6));
       } on Object {
         // A failed cleanup is harmless; AuthScreen can still start.
       }
@@ -564,11 +582,11 @@ class _SplashGateState extends State<SplashGate> {
             ),
             sessionId: rotated['sessionId'] as String?,
           );
-          await _sessionStore.write(restoredSession);
+          await _sessionStore.write(restoredSession).timeout(const Duration(seconds: 6));
         }
       } on AuthApiException catch (error) {
         if (error.statusCode == 401 || error.statusCode == 403) {
-          await _sessionStore.clear();
+          await _sessionStore.clear().timeout(const Duration(seconds: 6));
           if (mounted) setState(() => _stage = _RootStage.onboarding);
           return;
         }
@@ -593,7 +611,7 @@ class _SplashGateState extends State<SplashGate> {
       isGuest = player['guest'] as bool? ?? isGuest;
     } on AuthApiException catch (error) {
       if (error.statusCode == 401 || error.statusCode == 403) {
-        await _sessionStore.clear();
+        await _sessionStore.clear().timeout(const Duration(seconds: 6));
         if (mounted) setState(() => _stage = _RootStage.onboarding);
         return;
       }
@@ -601,15 +619,16 @@ class _SplashGateState extends State<SplashGate> {
       // network is temporarily unavailable.
     }
     try {
-      await syncCosmeticLoadoutForSession(restoredSession.token);
+      await syncCosmeticLoadoutForSession(restoredSession.token)
+          .timeout(const Duration(seconds: 5));
     } on Object {
       // The sync resets pieces to normal before the network request. Never
       // retain another account's premium selection while offline.
     }
     if (!mounted) return;
-    final restoredIdentity = await _sessionStore.progressIdentity(
-      restoredSession,
-    );
+    final restoredIdentity = await _sessionStore
+        .progressIdentity(restoredSession)
+        .timeout(const Duration(seconds: 6));
     await GuestProgressMerge.restore(restoredIdentity);
     await LocalGameArchive.activateIdentity(restoredIdentity);
     if (!mounted) return;
@@ -710,12 +729,24 @@ class _SplashGateState extends State<SplashGate> {
       if (error.statusCode != 401 && error.statusCode != 403) return;
       // A login/upgrade can complete while this request is in flight. Never
       // let a rejected old token erase the newly authenticated session.
-      final current = await _sessionStore.read();
+      StoredAuthSession? current;
+      try {
+        current = await _sessionStore.read().timeout(const Duration(seconds: 6));
+      } on Object {
+        // Do not clear a session whose identity could not be checked.
+        return;
+      }
       if (current == null || current.token != token) return;
       _sessionValidationTimer?.cancel();
       _presenceTimer?.cancel();
       _stopNotificationPolling();
-      await _sessionStore.clearSession();
+      try {
+        await _sessionStore.clearSession().timeout(const Duration(seconds: 6));
+      } on Object {
+        // The server rejected this token. Leave the signed-in UI even if
+        // secure storage is temporarily unavailable.
+        AppDiagnostics.log('session_cleanup_deferred');
+      }
       if (!mounted) return;
       setState(() => _stage = _RootStage.onboarding);
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -726,6 +757,10 @@ class _SplashGateState extends State<SplashGate> {
           ),
         );
       });
+    } on Object catch (error, stack) {
+      unawaited(AppDiagnostics.recordError(
+        error, stack, reason: 'Session validation failed',
+      ));
     } finally {
       _sessionValidationInFlight = false;
     }
@@ -841,8 +876,9 @@ class _SplashGateState extends State<SplashGate> {
     // Rewards are credited immediately, but their dialog belongs to the home
     // route. Covering a finishing game cancels its route-scoped victory voice.
     // Also avoid interrupting a move, a lesson, or another open screen.
-    if (!await waitForCurrentRoute(context,
-        isValid: () => mounted && _stage == _RootStage.home)) return;
+    final current = await waitForCurrentRoute(context,
+        isValid: () => mounted && _stage == _RootStage.home);
+    if (!mounted || !current) return;
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,

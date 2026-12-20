@@ -5,6 +5,11 @@ import 'package:flutter/foundation.dart';
 
 import 'package:chessverse_ai/core/audio/chess_sound_service.dart';
 
+class _TestAudioCache extends AudioCache {
+  @override
+  Future<String> loadPath(String fileName) async => '/test/$fileName';
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -24,6 +29,8 @@ void main() {
       final calls = <String>[];
       bool failSource = false;
       final previousTimeout = AudioPlayer.preparationTimeout;
+      final previousCache = AudioCache.instance;
+      AudioCache.instance = _TestAudioCache();
       AudioPlayer.preparationTimeout = const Duration(milliseconds: 500);
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       messenger.setMockMethodCallHandler(global, (_) async => null);
@@ -53,9 +60,10 @@ void main() {
         await ChessSoundService.instance.move();
         expect(context, isNotNull);
         expect(context!['audioFocus'], 0);
-        expect(sourceMethod, 'setSourceBytes');
+        expect(sourceMethod, 'setSourceUrl');
+        expect(calls.where((c) => c == 'setPlayerMode'), hasLength(1));
         await ChessSoundService.instance.move();
-        expect(calls.where((c) => c == 'setSourceBytes'), hasLength(1));
+        expect(calls.where((c) => c == 'setSourceUrl'), hasLength(1));
         expect(calls.where((c) => c == 'setAudioContext'), hasLength(1));
         expect(calls.where((c) => c == 'resume'), hasLength(2));
         await Future.wait(
@@ -73,9 +81,10 @@ void main() {
         failSource = false;
         await ChessSoundService.instance.move();
         expect(calls.where((c) => c == 'resume'), hasLength(4));
-        expect(calls.where((c) => c == 'setSourceBytes'), hasLength(3));
+        expect(calls.where((c) => c == 'setSourceUrl'), hasLength(3));
       } finally {
         AudioPlayer.preparationTimeout = previousTimeout;
+        AudioCache.instance = previousCache;
         debugDefaultTargetPlatformOverride = null;
         await ChessSoundService.instance.dispose();
         messenger.setMockMethodCallHandler(player, null);

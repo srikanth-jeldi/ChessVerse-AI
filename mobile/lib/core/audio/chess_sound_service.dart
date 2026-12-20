@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 
 /// Centralized sound effects for ChessVerse.
 ///
@@ -213,23 +212,13 @@ class ChessSoundService {
       return;
     }
     try {
-      // Android's file-path MediaPlayer source can synchronously enter a
-      // ContentProvider Binder call (seen in Play vitals UrlSource ANRs).
-      // Bundled effects are small: use MediaDataSource bytes instead, as the
-      // cloud narration player already does, without a temporary file URI.
       if (!_prepared.contains(player)) {
-        final Source source;
+        // SoundPool loads short effects asynchronously on Android, avoiding
+        // MediaPlayer's synchronous BytesSource preparation on the UI thread.
         if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-          final data = await rootBundle.load('assets/$assetPath');
-          source = BytesSource(
-            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-          );
-        } else {
-          source = AssetSource(assetPath);
+          await player.setPlayerMode(PlayerMode.lowLatency);
         }
         if (!enabled || _disposing) return;
-        // Retain the bundled effect instead of repeatedly preparing a native
-        // MediaPlayer source after every move (the default release mode).
         await player.setReleaseMode(ReleaseMode.stop);
         // Brief board effects must not steal focus and pause the voice coach.
         await player.setAudioContext(
@@ -243,7 +232,7 @@ class ChessSoundService {
         );
         await player.setVolume(volume);
         if (!enabled || _disposing) return;
-        await player.setSource(source);
+        await player.setSource(AssetSource(assetPath));
         _prepared.add(player);
       }
       if (!enabled || _disposing) return;
