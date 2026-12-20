@@ -5,8 +5,8 @@ List<String> appUpdateStrings(String language) =>
     );
 
 const appUpdateTranslations = <String, String>{
-  'en': 'Update available|Update ChessVerseAI for new features and stability improvements.|Update|Later|Could not open Google Play. Please try again from the Play Store.',
-  'te': 'కొత్త అప్‌డేట్ వచ్చింది|కొత్త ఫీచర్లు, మెరుగైన పనితీరు కోసం ChessVerseAIని అప్‌డేట్ చేయండి.|అప్‌డేట్ చేయండి|తర్వాత|Google Play తెరవలేకపోయాం. Play Store నుంచి మళ్లీ ప్రయత్నించండి.',
+  'en': 'Update available|For a better experience, you can update ChessVerseAI now.|Update|Later|Could not open Google Play. Please try again from the Play Store.',
+  'te': 'కొత్త అప్‌డేట్ వచ్చింది|మెరుగైన అనుభవం కోసం కావాలంటే ChessVerseAIని ఇప్పుడే అప్‌డేట్ చేయండి.|అప్‌డేట్ చేయండి|తర్వాత|Google Play తెరవలేకపోయాం. Play Store నుంచి మళ్లీ ప్రయత్నించండి.',
   'hi': 'अपडेट उपलब्ध है|नई सुविधाओं और बेहतर स्थिरता के लिए ChessVerseAI अपडेट करें।|अपडेट करें|बाद में|Google Play नहीं खुल सका। Play Store से फिर कोशिश करें।',
   'ta': 'புதிய புதுப்பிப்பு உள்ளது|புதிய அம்சங்கள் மற்றும் மேம்பட்ட நிலைத்தன்மைக்காக ChessVerseAIஐப் புதுப்பிக்கவும்.|புதுப்பிக்கவும்|பிறகு|Google Playஐத் திறக்க முடியவில்லை. Play Storeஇல் மீண்டும் முயலவும்.',
   'kn': 'ಹೊಸ ಅಪ್‌ಡೇಟ್ ಲಭ್ಯವಿದೆ|ಹೊಸ ವೈಶಿಷ್ಟ್ಯಗಳು ಮತ್ತು ಉತ್ತಮ ಸ್ಥಿರತೆಗಾಗಿ ChessVerseAI ಅಪ್‌ಡೇಟ್ ಮಾಡಿ.|ಅಪ್‌ಡೇಟ್ ಮಾಡಿ|ನಂತರ|Google Play ತೆರೆಯಲಾಗಲಿಲ್ಲ. Play Store ಮೂಲಕ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ.',
