@@ -194,37 +194,53 @@ class _ChallengeCard extends StatelessWidget {
             ),
             if (!wide) ...<Widget>[const SizedBox(height: 14), play],
             const Divider(height: 30, color: AppColors.border),
-            Row(
-              children: <Widget>[
-                Image.asset(
-                  'assets/badges/streak-flame-v1.webp',
-                  width: 37,
-                  height: 37,
-                  excludeFromSemantics: true,
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: UiText(
-                    '{0} day streak',
-                    values: <Object>[streak],
-                    style: const TextStyle(fontWeight: FontWeight.w800),
+            if (!wide) ...<Widget>[
+              Row(
+                children: <Widget>[
+                  Image.asset(
+                    'assets/badges/streak-flame-v1.webp',
+                    width: 37,
+                    height: 37,
+                    excludeFromSemantics: true,
                   ),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: OutlinedButton(
-                    onPressed: onOpenStreak,
-                    child: const UiText(
-                      'View Daily Streak',
-                      textAlign: TextAlign.center,
-                    ),
+                  const SizedBox(width: 7),
+                  Expanded(child: _streakLabel()),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _streakButton(),
+            ] else
+              Row(
+                children: <Widget>[
+                  Image.asset(
+                    'assets/badges/streak-flame-v1.webp',
+                    width: 37,
+                    height: 37,
+                    excludeFromSemantics: true,
                   ),
-                ),
-              ],
-            ),
+                  const SizedBox(width: 7),
+                  Expanded(child: _streakLabel()),
+                  const SizedBox(width: 6),
+                  _streakButton(),
+                ],
+              ),
           ],
         );
       },
+    ),
+  );
+
+  Widget _streakLabel() => UiText(
+    '{0} day streak',
+    values: <Object>[streak],
+    style: const TextStyle(fontWeight: FontWeight.w800),
+  );
+
+  Widget _streakButton() => OutlinedButton(
+    onPressed: onOpenStreak,
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      child: const UiText('View Daily Streak', textAlign: TextAlign.center),
     ),
   );
 }
