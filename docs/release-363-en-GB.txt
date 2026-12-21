@@ -1,0 +1,4 @@
+<en-GB>
+Added an optional update reminder after reaching Home when a Play Store update is available.
+Improved startup session recovery, Android audio reliability and graphics stability.
+</en-GB>
