@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -180,6 +181,14 @@ abstract final class AppDiagnostics {
   /// them as app crashes in Crashlytics.
   static bool isExpectedTransient(Object error) {
     final String message = error.toString().toLowerCase();
+    // Android MediaPlayer can report a failed or interrupted optional sound
+    // asynchronously, even after the play call has returned. Keep unrelated
+    // platform errors fatal so genuine defects remain visible.
+    if ((error is PlatformException && error.code == 'AndroidAudioError') ||
+        (message.contains('androidaudioerror') &&
+            message.contains('media_error_unknown'))) {
+      return true;
+    }
     return <String>[
       'socketexception',
       'websocketchannelexception',

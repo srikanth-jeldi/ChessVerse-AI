@@ -25,6 +25,13 @@ class CloudNarrationService {
   }) : _client = client ?? http.Client(),
        _player = player ?? AudioPlayer(playerId: 'chessverse-cloud-narration'),
        _preferImmediateLocal = preferImmediateLocal ?? kIsWeb {
+    void handlePlaybackError(Object error, StackTrace stack) {
+      // Native media failures can arrive after play() completes. Stop the
+      // narration indicator and keep optional audio from reaching the global
+      // uncaught-error handler.
+      onStateChanged?.call(CloudNarrationState.stopped);
+    }
+
     _stateSubscription = _player.onPlayerStateChanged.listen((
       PlayerState state,
     ) {
@@ -33,9 +40,10 @@ class CloudNarrationService {
         PlayerState.paused => CloudNarrationState.paused,
         _ => CloudNarrationState.stopped,
       });
-    });
+    }, onError: handlePlaybackError);
     _completeSubscription = _player.onPlayerComplete.listen(
       (_) => onStateChanged?.call(CloudNarrationState.stopped),
+      onError: handlePlaybackError,
     );
     {
       _localTts.setStartHandler(
