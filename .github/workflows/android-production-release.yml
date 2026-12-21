@@ -7,6 +7,18 @@ on:
         description: Play Store release label
         required: true
         default: production
+      publish_internal:
+        description: Upload the signed AAB to internal testing
+        type: boolean
+        default: true
+      upload_zoko_preview:
+        description: Build and upload a private ZokoGames preview
+        type: boolean
+        default: true
+      release_notes_en_gb:
+        description: English (UK) release notes
+        required: true
+        default: 'Performance and gameplay improvements.'
 
 permissions:
   contents: read
@@ -20,12 +32,22 @@ jobs:
     name: Test and build signed AAB
     runs-on: ubuntu-latest
     environment: production
+    outputs:
+      version: ${{ steps.release_version.outputs.version }}
     defaults:
       run:
         working-directory: mobile
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Read release version
+        id: release_version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '\r')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\+[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Set up Java
         uses: actions/setup-java@v6
@@ -172,3 +194,34 @@ jobs:
             mobile/build/symbols/**
           if-no-files-found: error
           retention-days: 30
+
+      - name: Prepare internal testing notes
+        if: inputs.publish_internal
+        shell: bash
+        env:
+          NOTES: ${{ inputs.release_notes_en_gb }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$NOTES"
+          mkdir -p "$RUNNER_TEMP/play-notes"
+          printf '%s' "$NOTES" > "$RUNNER_TEMP/play-notes/whatsnew-en-GB"
+
+      - name: Publish signed bundle to internal testing
+        if: inputs.publish_internal
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.epitomehub.chessverse
+          releaseFiles: mobile/build/app/outputs/bundle/release/app-release.aab
+          track: internal
+          status: completed
+          releaseName: ${{ inputs.release_name }}
+          whatsNewDirectory: ${{ runner.temp }}/play-notes
+
+  zoko_preview:
+    needs: release
+    if: inputs.upload_zoko_preview
+    uses: ./.github/workflows/zoko-preview-upload.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+    secrets: inherit
