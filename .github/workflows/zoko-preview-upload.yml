@@ -1,0 +1,69 @@
+name: Upload ChessVerseAI ZokoGames preview
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Expected pubspec version, e.g. 1.3.99+366'
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+    secrets:
+      ZOKO_API_TOKEN:
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zoko-preview-upload
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    if: inputs.version != '' || startsWith(github.event.release.tag_name, 'chessverse-v')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+      - name: Check release version and required configuration
+        shell: pwsh
+        env:
+          EXPECTED: ${{ inputs.version || github.event.release.tag_name }}
+          ZOKO_GAME_ID: ${{ vars.ZOKO_GAME_ID }}
+          ZOKO_API_TOKEN: ${{ secrets.ZOKO_API_TOKEN }}
+        run: |
+          $expected = $env:EXPECTED -replace '^chessverse-v', ''
+          $line = Select-String -Path mobile/pubspec.yaml -Pattern '^version:\s*(\S+)'
+          if (!$line -or $line.Matches[0].Groups[1].Value -ne $expected) { throw 'Release version does not match mobile/pubspec.yaml.' }
+          if (!$env:ZOKO_GAME_ID -or !$env:ZOKO_API_TOKEN) { throw 'Configure ZOKO_GAME_ID and ZOKO_API_TOKEN first.' }
+          if (!(Test-Path mobile/web/zoko-preview.js)) { throw 'Zoko SDK source is missing.' }
+          if (!(Select-String -Path mobile/lib/main.dart -Pattern 'ZokoPreview' -Quiet)) { throw 'Zoko Flutter integration is missing. Sync the tested release source first.' }
+      - name: Install Flutter dependencies
+        working-directory: mobile
+        run: flutter pub get
+      - name: Build private preview ZIP
+        shell: pwsh
+        run: ./tools/build-zoko-preview.ps1 -OutputName "zoko-ci-${{ github.run_id }}-${{ github.run_attempt }}"
+      - name: Upload and validate private draft
+        shell: pwsh
+        env:
+          ZOKO_GAME_ID: ${{ vars.ZOKO_GAME_ID }}
+          ZOKO_API_TOKEN: ${{ secrets.ZOKO_API_TOKEN }}
+        run: node tools/upload-zoko-build.mjs "output/zoko-ci-${{ github.run_id }}-${{ github.run_attempt }}/ChessVerseAI-ZokoGames-Private-Preview.zip"
+      - name: Retain preview ZIP
+        uses: actions/upload-artifact@v7
+        with:
+          name: chessverse-zoko-preview-${{ github.run_id }}
+          path: output/zoko-ci-*/ChessVerseAI-ZokoGames-Private-Preview.zip
+          if-no-files-found: error
