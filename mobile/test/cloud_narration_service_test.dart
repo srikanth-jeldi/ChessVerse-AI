@@ -1,12 +1,30 @@
 import 'dart:convert';
 import 'dart:async';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:chessverse_ai/core/audio/cloud_narration_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
+class _PlaybackErrorPlayer extends Fake implements AudioPlayer {
+  final states = StreamController<PlayerState>.broadcast();
+  final completions = StreamController<void>.broadcast();
+
+  @override
+  Stream<PlayerState> get onPlayerStateChanged => states.stream;
+
+  @override
+  Stream<void> get onPlayerComplete => completions.stream;
+
+  @override
+  Future<void> dispose() async {
+    await states.close();
+    await completions.close();
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -33,6 +51,25 @@ void main() {
     messenger.setMockMethodCallHandler(audioGlobal, null);
     messenger.setMockMethodCallHandler(audioPlayer, null);
   });
+
+  test(
+    'late Android playback errors stop narration without escaping',
+    () async {
+      final player = _PlaybackErrorPlayer();
+      final service = CloudNarrationService(player: player);
+      final states = <CloudNarrationState>[];
+      service.onStateChanged = states.add;
+      player.completions.addError(
+        PlatformException(
+          code: 'AndroidAudioError',
+          message: 'MEDIA_ERROR_UNKNOWN {what:-38}',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(states, contains(CloudNarrationState.stopped));
+      await service.dispose();
+    },
+  );
 
   test('male and female coach previews use separate cached audio', () async {
     final genders = <String?>[];
@@ -121,6 +158,50 @@ void main() {
     current = false;
     response.complete(http.Response('offline', 503));
     expect(await speech, false);
+    expect(fallbacks, 0);
+    await service.dispose();
+  });
+
+  test('live coaching uses device speech when cloud audio is unavailable', () async {
+    final spoken = <String>[];
+    final service = CloudNarrationService(
+      preferImmediateLocal: false,
+      tokenProvider: () async => 'session-token',
+      client: MockClient((_) async => http.Response('unavailable', 503)),
+      localSpeaker: (text, language) async {
+        spoken.add('$language:$text');
+        return true;
+      },
+    );
+    expect(
+      await service.speak(text: 'Check your king', language: 'en'),
+      isTrue,
+    );
+    expect(spoken, ['en:Check your king']);
+    await service.dispose();
+  });
+
+  test('cancelled live coaching does not start device speech', () async {
+    final response = Completer<http.Response>();
+    var current = true;
+    var fallbacks = 0;
+    final service = CloudNarrationService(
+      preferImmediateLocal: false,
+      tokenProvider: () async => 'session-token',
+      client: MockClient((_) => response.future),
+      localSpeaker: (_, _) async {
+        fallbacks++;
+        return true;
+      },
+    );
+    final speech = service.speak(
+      text: 'Cancelled fallback',
+      language: 'en',
+      canSpeak: () => current,
+    );
+    current = false;
+    response.complete(http.Response('unavailable', 503));
+    expect(await speech, isFalse);
     expect(fallbacks, 0);
     await service.dispose();
   });

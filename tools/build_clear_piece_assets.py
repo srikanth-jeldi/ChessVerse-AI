@@ -7,10 +7,11 @@ from collections import deque
 from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1]
-ART = ROOT / 'docs/artwork/pieces-340'
+ART = ROOT / 'docs/artwork/pieces-341'
 OUT = ROOT / 'mobile/assets/pieces'
 NAMES = ['king', 'queen', 'bishop', 'knight', 'rook', 'pawn']
-HEIGHTS = [270, 238, 223, 218, 195, 169]
+# Pawn silhouette is 15% taller than the original 169px asset.
+HEIGHTS = [270, 238, 223, 218, 195, 194]
 FINISHES = {
     'crimson-crown-3d': ((255, 235, 204), (154, 39, 55)),
     'inferno-gold': ((255, 207, 109), (100, 62, 29)),
@@ -65,12 +66,15 @@ def finish(image, tint, white):
     return result
 
 def main():
+    preview_dir = ROOT / 'docs/artwork/pawns-15pct'
+    preview_dir.mkdir(parents=True, exist_ok=True)
     atlas = Image.open(ART/'source.png').convert('RGBA')
-    xs = [0,325,620,905,1190,1490,1774]
+    xs = [round(atlas.width*i/6) for i in range(7)]
+    row_height = atlas.height // 2
     tiles = {}
     for row, side in enumerate(['white','black']):
         for col, name in enumerate(NAMES):
-            piece = clean(atlas.crop((xs[col], row*443, xs[col+1], min(887,(row+1)*443))))
+            piece = clean(atlas.crop((xs[col], row*row_height, xs[col+1], (row+1)*row_height)))
             scale = min(HEIGHTS[col]/piece.height, 225/piece.width)
             piece = piece.resize((round(piece.width*scale), round(piece.height*scale)), Image.Resampling.LANCZOS)
             tile = Image.new('RGBA',(300,300))
@@ -95,7 +99,7 @@ def main():
                 draw.rectangle((x,y,x+59,y+95),fill=('#cdbd9d' if col%2 else '#594b3d'))
                 p=p.resize((60,60),Image.Resampling.LANCZOS)
                 preview.paste(p,(x,y+18),p)
-    preview.save(ART/'all-finishes.png')
+    preview.save(preview_dir/'all-finishes.png')
     board=Image.new('RGB',(640,640))
     draw=ImageDraw.Draw(board)
     order=['rook','knight','bishop','queen','king','bishop','knight','rook']
@@ -107,7 +111,7 @@ def main():
                 name=order[file] if rank in (0,7) else 'pawn'
                 p=tiles[side,name].resize((80,80),Image.Resampling.LANCZOS)
                 board.paste(p,(file*80,rank*80),p)
-    board.save(ART/'board-preview.png')
+    board.save(preview_dir/'board-preview.png')
     print('Updated 12 standard and 144 desktop/mobile premium runtime pieces; 72 source PNGs.')
 
 if __name__=='__main__': main()

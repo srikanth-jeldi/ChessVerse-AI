@@ -25,6 +25,9 @@ class AppColors {
   static const Color border = Color(0xFF315366);
   static const Color accentTeal = Color(0xFF54DECA);
 
+  static const Color royalWalnutLightSquare = Color(0xFFBFA47F);
+  static const Color royalWalnutDarkSquare = Color(0xFF704A32);
+
   static const LinearGradient primaryGradient = LinearGradient(
     colors: <Color>[primary, primaryDark],
     begin: Alignment.topLeft,

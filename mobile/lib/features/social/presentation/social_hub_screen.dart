@@ -5,6 +5,7 @@ import 'package:chessverse_ai/core/app_ui_localizations.dart';
 import 'club_social_dialog.dart';
 import 'club_invitations_panel.dart';
 import '../../../core/club_social_localizations.dart';
+import '../../../core/zoko_preview/zoko_preview.dart';
 
 import 'dart:async';
 
@@ -71,10 +72,10 @@ class _SocialHubScreenState extends State<SocialHubScreen> {
   @override
   void initState() {
     super.initState();
-    _section = widget.initialSection == 3
+    _section = ZokoPreview.enabled ? 2 : widget.initialSection == 3
         ? 0
         : widget.initialSection.clamp(0, 3);
-    if (widget.initialSection == 3) {
+    if (!ZokoPreview.enabled && widget.initialSection == 3) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_changeSection(3));
       });
@@ -102,6 +103,7 @@ class _SocialHubScreenState extends State<SocialHubScreen> {
   }
 
   Future<void> _changeSection(int section) async {
+    if (ZokoPreview.enabled && section != 2) return;
     if (_checkingChat) return;
     if (section == 3) {
       _checkingChat = true;
@@ -756,7 +758,7 @@ class _SocialHubScreenState extends State<SocialHubScreen> {
             icon: const Icon(Icons.person_add_alt_1_rounded),
           ),
       ],
-      bottom: PreferredSize(
+      bottom: ZokoPreview.enabled ? null : PreferredSize(
         preferredSize: const Size.fromHeight(72),
         child: _CommunityTabs(
           selected: _section,
@@ -1084,7 +1086,9 @@ class _CommunitySection extends StatelessWidget {
         onDailyPractice: token.isEmpty ? null : () => Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => DailyPracticeCupScreen(api: api, token: token)),
         ),
-        tournaments: community.tournaments,
+        tournaments: ZokoPreview.enabled
+            ? community.tournaments.where((event) => event.clubId == null).toList()
+            : community.tournaments,
         fairPlayScore: community.fairPlayScore,
         circuitPoints: community.circuitPoints,
         onRefresh: onRefresh,
@@ -1095,13 +1099,7 @@ class _CommunitySection extends StatelessWidget {
                 id: event.id,
                 token: token,
                 api: api,
-                onOpenMatch: (matchId) async {
-                  final match = await const OnlineMatchApi().getMatch(
-                    token,
-                    matchId,
-                  );
-                  await onOpenMatch?.call(match);
-                },
+                onOpenMatch: onOpenMatch,
               ),
             ),
           );

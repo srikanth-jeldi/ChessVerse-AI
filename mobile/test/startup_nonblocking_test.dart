@@ -3,6 +3,17 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('Android restore starts independently of the slow-launch indicator', () {
+    final source = File('lib/main.dart').readAsStringSync();
+    final start = source.indexOf('if (_androidStartup)', source.indexOf('void didChangeDependencies()'));
+    final branch = source.substring(start, source.indexOf('final Size viewport', start));
+    expect(branch, contains('addPostFrameCallback'));
+    expect(branch.indexOf('_restoreSession('), lessThan(branch.indexOf('_timer = Timer')));
+    expect(branch, contains('mounted && _stage == _RootStage.splash'));
+    expect(branch.split('_restoreSession('), hasLength(2));
+    expect(source, contains('waitUntilFirstFrameRasterized'));
+  });
+
   test('first frame is rendered before optional SDK initialization', () {
     final String source = File('lib/main.dart').readAsStringSync();
     final int mainStart = source.indexOf('Future<void> main() async');

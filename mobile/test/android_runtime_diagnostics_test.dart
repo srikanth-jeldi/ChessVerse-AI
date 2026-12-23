@@ -25,13 +25,20 @@ void main() {
       (_) async => {
         'android_render_mode': 'texture',
         'android_api': '33',
+        'android_process_bitness': '32',
+        'android_hardware': 'mt6762',
+        'android_board': 'board',
+        'android_device': 'dandelion',
         'webview_provider': 'com.google.android.webview',
         'webview_version': 'x' * 200,
         'unexpected_field': 'not collected',
       },
     );
     final values = await AndroidRuntimeDiagnostics.read();
-    expect(values.keys, hasLength(4));
+    expect(values.keys, hasLength(8));
+    expect(values['android_process_bitness'], '32');
+    expect(values['android_hardware'], 'mt6762');
+    expect(values['android_device'], 'dandelion');
     expect(values['android_render_mode'], 'texture');
     expect(values['webview_version']!.length, 128);
     expect(values.containsKey('unexpected_field'), isFalse);

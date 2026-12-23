@@ -14,27 +14,37 @@ class CoinRankingsScreen extends StatefulWidget {
 
 class _CoinRankingsScreenState extends State<CoinRankingsScreen> {
   String _period = 'weekly';
-  late Future<Map<String, dynamic>> _data = _load();
-  Future<Map<String, dynamic>> _load() async {
-    if (widget.loader != null) return widget.loader!(_period);
-    final session = await const AuthSessionStore().read();
-    if (session == null) {
-      return {'entries': <dynamic>[], 'previousWinners': <dynamic>[]};
+  late Future<Map<String, dynamic>?> _data = _load(_period);
+
+  Future<Map<String, dynamic>?> _load(String period) async {
+    try {
+      final loader = widget.loader;
+      if (loader != null) return await loader(period);
+      final session = await const AuthSessionStore().read();
+      if (session == null) {
+        return {'entries': <dynamic>[], 'previousWinners': <dynamic>[]};
+      }
+      return await const LeaderboardApi().coinRankings(session.token, period);
+    } catch (_) {
+      // The builder shows the retry state, including when the refresh gesture
+      // is also waiting for this request to finish.
+      return null;
     }
-    return const LeaderboardApi().coinRankings(session.token, _period);
   }
 
   void _periodChanged(String period) {
     if (_period == period) return;
     setState(() {
       _period = period;
-      _data = _load();
+      _data = _load(period);
     });
   }
 
   Future<void> _refresh() async {
-    final next = _load();
-    setState(() => _data = next);
+    final next = _load(_period);
+    setState(() {
+      _data = next;
+    });
     await next;
   }
 
@@ -51,13 +61,14 @@ class _CoinRankingsScreenState extends State<CoinRankingsScreen> {
         ),
       ],
     ),
-    body: FutureBuilder<Map<String, dynamic>>(
+    body: FutureBuilder<Map<String, dynamic>?>(
       future: _data,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (snapshot.hasError) {
+        final data = snapshot.data;
+        if (data == null) {
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
@@ -78,7 +89,6 @@ class _CoinRankingsScreenState extends State<CoinRankingsScreen> {
             ),
           );
         }
-        final data = snapshot.data ?? {};
         final entries = (data['entries'] as List? ?? [])
             .cast<Map<String, dynamic>>();
         final winners = (data['previousWinners'] as List? ?? [])

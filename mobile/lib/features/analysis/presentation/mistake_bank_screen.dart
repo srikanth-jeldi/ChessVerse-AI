@@ -16,6 +16,7 @@ import '../data/engine_candidates_api.dart';
 import '../../auth/data/auth_session_store.dart';
 import '../../auth/data/guest_feature_trial.dart';
 import '../../auth/presentation/guest_feature_gate.dart';
+import '../../../core/zoko_preview/zoko_preview.dart';
 import '../../../core/app_ui_localizations.dart';
 
 import 'package:flutter/material.dart';
@@ -791,7 +792,7 @@ class _MistakeBankScreenState extends State<MistakeBankScreen> {
     if (_loadingReviews || !_languageReady || !_trialReady) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    if (!_trialAllowed) {
+    if (!ZokoPreview.enabled && !_trialAllowed) {
       return Scaffold(
         appBar: AppBar(title: Text(m('title'))),
         body: Center(

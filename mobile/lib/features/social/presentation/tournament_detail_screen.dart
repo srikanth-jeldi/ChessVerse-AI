@@ -13,6 +13,8 @@ import '../data/social_api.dart';
 import 'tournament_circuit_view.dart';
 import '../../../core/local_game_archive.dart';
 import '../../../core/notifications/daily_reminder_service.dart';
+import '../../online/data/online_match_api.dart';
+import '../../online/presentation/match_history_screen.dart';
 import '../domain/tournament_readiness.dart';
 
 class TournamentDetailScreen extends StatefulWidget {
@@ -20,12 +22,14 @@ class TournamentDetailScreen extends StatefulWidget {
     required this.id,
     required this.token,
     required this.api,
+    this.onlineApi = const OnlineMatchApi(),
     this.onOpenMatch,
     super.key,
   });
   final String id, token;
   final CommunityApi api;
-  final Future<void> Function(String matchId)? onOpenMatch;
+  final OnlineMatchApi onlineApi;
+  final Future<void> Function(OnlineMatchDto match)? onOpenMatch;
 
   @override
   State<TournamentDetailScreen> createState() => _TournamentDetailScreenState();
@@ -70,10 +74,24 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
   }
 
   Future<void> _openMatch(String matchId) async {
-    if (_openingMatch || widget.onOpenMatch == null) return;
+    if (_openingMatch) return;
     setState(() => _openingMatch = true);
     try {
-      await widget.onOpenMatch!(matchId);
+      final match = await widget.onlineApi.getMatch(widget.token, matchId);
+      if (!mounted) return;
+      if (match.status == 'FINISHED') {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => OnlineMatchReplayScreen(match: match),
+          ),
+        );
+      } else if (match.isActive && widget.onOpenMatch != null) {
+        await widget.onOpenMatch!(match);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: UiText('This match is no longer active.')),
+        );
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

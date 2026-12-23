@@ -326,8 +326,8 @@ class _PuzzleAcademyScreenState extends State<PuzzleAcademyScreen> {
                   centerTitle: false,
                   automaticallyImplyLeading: false,
                   actions: [
-                    if (widget.walletAction case final wallet?) wallet,
-                    if (dailyMenu != null) dailyMenu,
+                    ?widget.walletAction,
+                    ?dailyMenu,
                   ],
                   title: SizedBox(
                     width: MediaQuery.sizeOf(context).width - 150,
@@ -370,7 +370,7 @@ class _PuzzleAcademyScreenState extends State<PuzzleAcademyScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            if (dailyLinks != null) dailyLinks,
+                            ?dailyLinks,
                             _PuzzleHero(
                               solved: stats.puzzlesSolved,
                               adaptiveFocus: adaptiveFocus,
@@ -529,8 +529,8 @@ class _DesktopPuzzleAcademy extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (walletAction case final wallet?) wallet,
-                  if (dailyMenu case final menu?) menu,
+                  ?walletAction,
+                  ?dailyMenu,
                 ],
               ),
             ),

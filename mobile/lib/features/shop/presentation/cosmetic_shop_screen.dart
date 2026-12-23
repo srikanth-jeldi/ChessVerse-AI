@@ -9,6 +9,7 @@ import '../../../core/app_ui_localizations.dart';
 import 'badge_achievement_details.dart';
 import '../../../core/shop_localizations.dart';
 import '../../../core/ads/rewarded_coin_service.dart';
+import '../../../core/zoko_preview/zoko_preview.dart';
 import '../../../core/chess_piece_appearance.dart';
 import '../../../core/widgets/desktop_app_sidebar.dart';
 import '../../../core/widgets/animated_coin_reward_balance.dart';
@@ -126,7 +127,7 @@ class _CosmeticShopScreenState extends State<CosmeticShopScreen> {
       _languageChanged,
     );
     _load();
-    unawaited(_rewardedCoins.load());
+    if (!ZokoPreview.enabled) unawaited(_rewardedCoins.load());
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted &&
           (_rewards?.nextDailyAt != null ||
@@ -284,7 +285,11 @@ class _CosmeticShopScreenState extends State<CosmeticShopScreen> {
               colors: [Color(0xFF123E50), Color(0xFF041C2B), Color(0xFF020D16)],
             ),
           ),
-          child: _busy && _shop == null
+          child: Column(
+            children: [
+              if (ZokoPreview.enabled) const _ZokoRoyalPack(),
+              Expanded(
+                child: _busy && _shop == null
               ? const Center(child: CircularProgressIndicator())
               : _error != null
               ? Center(
@@ -301,6 +306,9 @@ class _CosmeticShopScreenState extends State<CosmeticShopScreen> {
                   ),
                 )
               : _content(),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -554,8 +562,8 @@ class _CosmeticShopScreenState extends State<CosmeticShopScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 8),
-            DecoratedBox(
+            if (!ZokoPreview.enabled) const SizedBox(height: 8),
+            if (!ZokoPreview.enabled) DecoratedBox(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(18),
                 gradient: const LinearGradient(
@@ -1288,6 +1296,86 @@ class _CosmeticShopScreenState extends State<CosmeticShopScreen> {
     if (hex == null) return fallback;
     return Color(
       int.tryParse(hex.replaceFirst('#', '0xFF')) ?? fallback.toARGB32(),
+    );
+  }
+}
+
+class _ZokoRoyalPack extends StatefulWidget {
+  const _ZokoRoyalPack();
+
+  @override
+  State<_ZokoRoyalPack> createState() => _ZokoRoyalPackState();
+}
+
+class _ZokoRoyalPackState extends State<_ZokoRoyalPack> {
+  String _status = '';
+  bool _busy = false;
+  bool _pending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    final status = await ZokoPreview.store('status');
+    if (!mounted) return;
+    setState(() {
+      if (status != 'error') _status = status;
+      if (status == 'owned') _pending = false;
+    });
+  }
+
+  Future<void> _buyOrRefresh() async {
+    setState(() => _busy = true);
+    final result = await ZokoPreview.store(_pending ? 'status' : 'buy');
+    if (!mounted) return;
+    if (result == 'refresh') await _refresh();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      if (result == 'owned') {
+        _status = result;
+        _pending = false;
+      } else if (result == 'pending') {
+        _pending = true;
+      }
+    });
+    if (result == 'error') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not check the purchase. Please try again.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_status.isEmpty) return const SizedBox.shrink();
+    final owned = _status == 'owned';
+    return Card(
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Royal Board + Premium 3D Pieces'),
+            const Text('Royal Emerald board and Emerald Sovereign 3D pieces.'),
+            if (owned)
+              SwitchListTile(
+                title: const Text('Owned · Use in gameplay'),
+                value: ZokoPreview.useRoyalPack,
+                onChanged: (value) => setState(() => ZokoPreview.useRoyalPack = value),
+              )
+            else
+              FilledButton(
+                onPressed: _busy ? null : _buyOrRefresh,
+                child: Text(_pending ? 'Check purchase status' : 'Buy for $_status'),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

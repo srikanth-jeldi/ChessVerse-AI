@@ -25,6 +25,7 @@ void main() {
     RewardedInterstitialTrial.resetForTesting();
     RewardedInterstitialTrial.enabledOverride = true;
     FlutterSecureStorage.setMockInitialValues({
+      'settings.ads.firstCompletedGame': 'previous-game',
       'settings.ads.rewardedInterstitial.v1.bucket': '4',
     });
     ads.clear();
@@ -78,6 +79,7 @@ void main() {
     final day =
         '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
     FlutterSecureStorage.setMockInitialValues({
+      'settings.ads.firstCompletedGame': 'previous-game',
       'settings.ads.rewardedInterstitial.v1.bucket': '4',
       'settings.ads.interstitial.day': day,
       'settings.ads.interstitial.shown': '2',

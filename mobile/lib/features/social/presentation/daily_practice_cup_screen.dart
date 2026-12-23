@@ -15,6 +15,7 @@ import '../../../main.dart'
         ChessBoard,
         ChessPiece,
         ChessRules,
+        pieceAsset,
         boardPalettes,
         gamePiecesFromFen;
 import '../../../core/widgets/player_avatar.dart';
@@ -242,6 +243,11 @@ class _CupState extends State<DailyPracticeCupScreen> {
   bool get myTurn =>
       ((position!['fen'] as String).split(' ')[1] == 'b') == flipped;
   String name(int seat) => seats[seat]['name'] as String;
+  String roundLabel(int round) => switch (round) {
+    1 => uiText(context, 'Opening round'),
+    2 => uiText(context, 'Semi-final'),
+    _ => uiText(context, 'Final'),
+  };
 
   Future<void> tapSquare(String square) async {
     if (busy || !myTurn || currentGame['result'] != '*') return;
@@ -259,15 +265,55 @@ class _CupState extends State<DailyPracticeCupScreen> {
         ? matches.single
         : await showDialog<String>(
             context: context,
-            builder: (context) => SimpleDialog(
-              children: [
-                for (final option in matches)
-                  SimpleDialogOption(
-                    onPressed: () => Navigator.pop(context, option),
-                    child: Text(option),
-                  ),
-              ],
-            ),
+            builder: (dialogContext) {
+              final isWhite = position!['fen'].toString().split(' ')[1] == 'w';
+              const labels = <String, String>{
+                'q': 'Queen',
+                'r': 'Rook',
+                'b': 'Bishop',
+                'n': 'Knight',
+              };
+              return AlertDialog(
+                title: const UiText('Choose a piece'),
+                content: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final option in matches)
+                      Builder(
+                        builder: (context) {
+                          final kind = option.substring(4, 5).toLowerCase();
+                          return Semantics(
+                            button: true,
+                            label: labels[kind] ?? 'Promotion piece',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () => Navigator.pop(dialogContext, option),
+                              child: Container(
+                                width: 68,
+                                height: 76,
+                                decoration: BoxDecoration(
+                                  color: AppColors.surface,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: AppColors.accentGold.withValues(alpha: .65),
+                                  ),
+                                ),
+                                padding: const EdgeInsets.all(8),
+                                child: Image.asset(
+                                  pieceAsset(ChessPiece(kind.toUpperCase(), isWhite)),
+                                  fit: BoxFit.contain,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              );
+            },
           );
     if (mounted && move != null) {
       await refresh(board: position!['board'], move: move);
@@ -316,23 +362,14 @@ class _CupState extends State<DailyPracticeCupScreen> {
     );
   }
 
-  Widget _computerBadge() => Container(
-    padding:const EdgeInsets.symmetric(horizontal:8,vertical:3),
-    decoration:BoxDecoration(border:Border.all(color:Colors.white24),borderRadius:BorderRadius.circular(8)),
-    child:const UiText('AI',style:TextStyle(fontSize:11,color:Colors.white70)));
-
   Widget standings() {
-    final scores = List<double>.filled(6, 0);
+    final wins = List<int>.filled(6, 0);
     for (final g in games) {
-      if (g['result'] == '1-0') scores[g['white']]++;
-      if (g['result'] == '0-1') scores[g['black']]++;
-      if (g['result'] == '1/2-1/2') {
-        scores[g['white']] += .5;
-        scores[g['black']] += .5;
-      }
+      if (g['result'] == '1-0') wins[g['white']]++;
+      if (g['result'] == '0-1') wins[g['black']]++;
     }
     final order = List.generate(6, (i) => i)
-      ..sort((a, b) => scores[b].compareTo(scores[a]));
+      ..sort((a, b) => wins[b].compareTo(wins[a]));
     return ChessVerseCard(
       margin: const EdgeInsets.only(top: 16),
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
@@ -342,8 +379,8 @@ class _CupState extends State<DailyPracticeCupScreen> {
           ListTile(
             leading: PlayerAvatar(name: name(i)),
 
-            title: Wrap(spacing:8,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center, children:[Text(name(i)), if(seats[i]['bot'] == true) _computerBadge()]),
-            trailing: Text('${scores[i]}'),
+            title: Text(name(i)),
+            trailing: UiText('{0} wins', values: [wins[i]]),
           ),
       ],
       ),
@@ -435,6 +472,10 @@ class _CupState extends State<DailyPracticeCupScreen> {
                   ],
                   if (cup != null && position == null) ...[
                     if ((cup!['lobbySeconds'] ?? 0) > 0) ...[
+                      const UiText(
+                        'Practice cup opponents may include computer-controlled players.',
+                        style: TextStyle(color: AppColors.textSecondary),
+                      ),
                       Text(
                         '${uiText(context, 'Starts in')} · ${seats.length}/6',
                         style: const TextStyle(
@@ -465,9 +506,17 @@ class _CupState extends State<DailyPracticeCupScreen> {
                       for (final seat in seats)
                         ListTile(
                           leading: PlayerAvatar(name: seat['name']),
-                          title: Wrap(spacing:8,runSpacing:4,crossAxisAlignment:WrapCrossAlignment.center, children:[Text(seat['name']), if(seat['bot'] == true) _computerBadge()]),
+                          title: Text(seat['name']),
                         ),
                     ] else ...[
+                      if (seats.any((seat) => seat['bot'] == true))
+                        const Padding(
+                          padding: EdgeInsets.only(bottom: 8),
+                          child: UiText(
+                            'Some practice opponents are computer-controlled.',
+                            style: TextStyle(color: AppColors.textSecondary),
+                          ),
+                        ),
                       const UiText(
                         'YOUR BOARD',
                         style: TextStyle(
@@ -487,7 +536,7 @@ class _CupState extends State<DailyPracticeCupScreen> {
                         margin: const EdgeInsets.only(bottom: 10),
                         padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
                         child: ListTile(
-                          onTap: busy
+                          onTap: busy || g['result'] == 'BYE'
                               ? null
                               : () => refresh(board: g['number']),
                           leading: CircleAvatar(
@@ -500,12 +549,18 @@ class _CupState extends State<DailyPracticeCupScreen> {
                             ),
                           ),
                           title: Text(
-                            '${name(g['white'])}  •  ${name(g['black'])}',
+                            g['result'] == 'BYE'
+                                ? name(g['white'])
+                                : '${name(g['white'])}  •  ${name(g['black'])}',
                           ),
-                          subtitle: g['result'] == '*'
-                              ? const UiText('Enter / Resume game')
-                              : null,
-                          trailing: g['result'] == '*'
+                          subtitle: g['result'] == 'BYE'
+                              ? const UiText('BYE · Advances automatically')
+                              : g['result'] == '*'
+                              ? Text('${roundLabel(g['round'])} · ${uiText(context, 'Enter / Resume game')}')
+                              : Text('${roundLabel(g['round'])} · ${g['result']}'),
+                          trailing: g['result'] == 'BYE'
+                              ? const Icon(Icons.arrow_forward_rounded)
+                              : g['result'] == '*'
                               ? const Icon(Icons.play_arrow)
                               : Text(g['result']),
                         ),

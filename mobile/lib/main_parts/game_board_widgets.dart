@@ -659,6 +659,9 @@ class ChessBoard extends StatefulWidget {
 }
 
 class _ChessBoardState extends State<ChessBoard> {
+  // One entry per square. Keep unchanged tiles (and their animations) mounted
+  // when selection, coach or turn state changes elsewhere on the board.
+  final _tiles = <String, (Record, BoardSquare)>{};
   Timer? _animationTimer;
   String? _activeMoveToken;
 
@@ -736,7 +739,7 @@ class _ChessBoardState extends State<ChessBoard> {
     final bool flipped = widget.flipped;
     final bool showCoordinates = widget.showCoordinates;
     final BoardPalette palette = widget.palette;
-    final ValueChanged<String> onSquareTap = widget.onSquareTap;
+    final premiumTexture = premiumBoardAsset(palette.label) != null;
     final bool moveAnimating =
         _activeMoveToken != null && _activeMoveToken == _moveToken(widget);
     final bool showBoardCoordinates =
@@ -789,7 +792,17 @@ class _ChessBoardState extends State<ChessBoard> {
                 final bool decisiveMove = square == decisiveSquare;
                 final bool idleHintSource = square == widget.idleHintFrom;
                 final bool idleHintTarget = square == widget.idleHintTo;
-                return BoardSquare(
+                final showRank = showBoardCoordinates && col == 0;
+                final showFile = showBoardCoordinates && row == 7;
+                final state = (
+                  dark, selected, legalTarget, captureTarget, lastMoveSquare,
+                  lastCapture, checkedKing, decisiveMove, idleHintSource,
+                  idleHintTarget, kingFallen, palette, premiumTexture, piece,
+                  showRank, showFile,
+                );
+                final cached = _tiles[square];
+                if (cached != null && cached.$1 == state) return cached.$2;
+                final tile = BoardSquare(
                   key: ValueKey<String>('square-$square'),
                   square: square,
                   dark: dark,
@@ -804,12 +817,14 @@ class _ChessBoardState extends State<ChessBoard> {
                   idleHintTarget: idleHintTarget,
                   kingFallen: kingFallen,
                   palette: palette,
-                  premiumTexture: premiumBoardAsset(palette.label) != null,
+                  premiumTexture: premiumTexture,
                   piece: piece,
-                  showRank: showBoardCoordinates && col == 0,
-                  showFile: showBoardCoordinates && row == 7,
-                  onTap: () => onSquareTap(square),
+                  showRank: showRank,
+                  showFile: showFile,
+                  onTap: () => widget.onSquareTap(square),
                 );
+                _tiles[square] = (state, tile);
+                return tile;
               },
             ),
             Positioned.fill(
@@ -1173,12 +1188,28 @@ class BoardSquare extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color base = (dark ? palette.dark : palette.light).withValues(
-      alpha: premiumTexture ? (dark ? .98 : .96) : 1,
-    );
+    final Color squareBase = dark ? palette.dark : palette.light;
+    final Color base = ZokoPreview.enabled
+        ? Color.lerp(
+            squareBase,
+            const Color(0xFFFFF1D7),
+            dark ? .10 : .25,
+          )!
+        : squareBase.withValues(
+            alpha: premiumTexture ? (dark ? .98 : .96) : 1,
+          );
     final Color coordinateColor = dark
         ? palette.light.withValues(alpha: .72)
         : palette.dark.withValues(alpha: .72);
+    final bool isWalnut = palette == boardPalettes[BoardSkin.royalWalnut];
+    final bool showLastMoveOutline = isWalnut &&
+        lastMoveSquare &&
+        !checkedKing &&
+        !lastCapture &&
+        !decisiveMove;
+    final Color lastMoveOutline = dark
+        ? const Color(0xFF70E0CC)
+        : const Color(0xFF155B55);
 
     final Color squareColor = checkedKing
         ? Color.alphaBlend(
@@ -1196,7 +1227,8 @@ class BoardSquare extends StatelessWidget {
         ? Color.alphaBlend(palette.accent.withValues(alpha: 0.55), base)
         : lastMoveSquare
         ? Color.alphaBlend(
-            const Color(0xFFFFFFFF).withValues(alpha: 0.26),
+            (isWalnut ? const Color(0xFF208779) : Colors.white)
+                .withValues(alpha: isWalnut ? .18 : .26),
             base,
           )
         : base;
@@ -1236,7 +1268,9 @@ class BoardSquare extends StatelessWidget {
                   end: Alignment.bottomRight,
                   colors: <Color>[
                     Color.alphaBlend(
-                      Colors.white.withValues(alpha: dark ? 0.10 : 0.22),
+                      Colors.white.withValues(
+                        alpha: dark || isWalnut ? .10 : .22,
+                      ),
                       squareColor,
                     ),
                     squareColor,
@@ -1252,6 +1286,8 @@ class BoardSquare extends StatelessWidget {
                       ? const Color(0xFF68C8FF)
                       : selected
                       ? const Color(0xFFF8E7B0)
+                      : showLastMoveOutline
+                      ? lastMoveOutline
                       : (dark ? Colors.black : Colors.white).withValues(
                           alpha: 0.08,
                         ),
@@ -1259,6 +1295,8 @@ class BoardSquare extends StatelessWidget {
                       ? 3.2
                       : selected
                       ? 3
+                      : showLastMoveOutline
+                      ? 2
                       : 1,
                 ),
                 boxShadow: <BoxShadow>[
@@ -1312,7 +1350,9 @@ class BoardSquare extends StatelessWidget {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: <Color>[
-                          Colors.white.withValues(alpha: dark ? 0.045 : 0.09),
+                          Colors.white.withValues(
+                            alpha: dark || isWalnut ? .045 : .09,
+                          ),
                           Colors.transparent,
                           Colors.black.withValues(alpha: dark ? 0.10 : 0.045),
                         ],
@@ -1599,6 +1639,13 @@ class CaptureBurstPainter extends CustomPainter {
       oldDelegate.progress != progress;
 }
 
+class _RoyalPackAppearance extends InheritedWidget {
+  const _RoyalPackAppearance({required super.child});
+
+  @override
+  bool updateShouldNotify(_RoyalPackAppearance oldWidget) => false;
+}
+
 class ChessCoin extends StatelessWidget {
   const ChessCoin({
     required this.piece,
@@ -1613,9 +1660,17 @@ class ChessCoin extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final useRoyalPack =
+        context.dependOnInheritedWidgetOfExactType<_RoyalPackAppearance>() != null;
     return ValueListenableBuilder<ChessPieceAppearance>(
       valueListenable: ChessPieceAppearanceController.current,
       builder: (BuildContext context, ChessPieceAppearance appearance, _) {
+        if (useRoyalPack) {
+          appearance = appearance.copyWith(
+            style: ChessPieceVisualStyle.premium3d,
+            finish: 'emerald-sovereign',
+          );
+        }
         return LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             final double size = math.min(
@@ -1665,6 +1720,27 @@ class ChessCoin extends StatelessWidget {
               'R' => .98,
               _ => royalAsset ? .94 : .92,
             };
+
+            final bool flatArtwork = ZokoPreview.enabled ||
+                (!kIsWeb &&
+                    foundation.defaultTargetPlatform ==
+                        foundation.TargetPlatform.android &&
+                    default3d);
+            if (flatArtwork) {
+              // The artwork already contains its lighting and base. Avoid
+              // painting several blurred shadows for every board piece.
+              return Center(
+                child: SizedBox(
+                  width: pieceSize,
+                  height: pieceSize,
+                  child: Transform.scale(
+                    scale: silhouetteScale * (selected ? 1.08 : 1.0),
+                    child: _pieceVisual(appearance, pieceSize,
+                        mobileBoard: mobileBoard),
+                  ),
+                ),
+              );
+            }
 
             return AnimatedRotation(
               turns: selected ? -0.012 : 0,

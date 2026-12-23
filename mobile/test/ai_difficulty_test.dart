@@ -4,6 +4,19 @@ import 'package:chessverse_ai/main.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('browser move ordering prefers a safe queen move', () {
+    const board = <String, ChessPiece>{
+      'e1': ChessPiece('K', true),
+      'a1': ChessPiece('R', true),
+      'e8': ChessPiece('K', false),
+      'a8': ChessPiece('Q', false),
+    };
+    expect(
+      rankBrowserAiCandidate('a8', 'b8', board, aiPlaysWhite: false),
+      greaterThan(rankBrowserAiCandidate('a8', 'a2', board, aiPlaysWhite: false)),
+    );
+  });
+
   test('offline safety score rejects a one-move queen blunder', () {
     const Map<String, ChessPiece> board = <String, ChessPiece>{
       'e1': ChessPiece('K', true),

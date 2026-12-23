@@ -1,7 +1,7 @@
 name: chessverse_ai
 description: Cross-platform ChessVerse AI application.
 publish_to: "none"
-version: 1.3.73+340
+version: 1.3.101+368
 
 environment:
   sdk: ">=3.13.0 <4.0.0"
@@ -49,12 +49,16 @@ dependencies:
 
 # Gradle-only patches; runtime sources and licenses are retained verbatim.
 dependency_overrides:
+  google_sign_in_web:
+    path: third_party/google_sign_in_web
   firebase_core:
     path: third_party/firebase_core
   firebase_analytics:
     path: third_party/firebase_analytics
   firebase_crashlytics:
     path: third_party/firebase_crashlytics
+  flutter_local_notifications:
+    path: third_party/flutter_local_notifications
   flutter_timezone:
     path: third_party/flutter_timezone
   flutter_tts:
@@ -119,6 +123,7 @@ flutter:
     - assets/pieces/staunton_white_pawn.png
     - assets/pieces/staunton_white_queen.png
     - assets/pieces/staunton_white_rook.png
+    - assets/pieces/zoko-staunton/
     - assets/pieces/collection/
     - assets/pieces/premium_individual/crimson-crown-3d/white/
     - assets/pieces/premium_individual/crimson-crown-3d/black/

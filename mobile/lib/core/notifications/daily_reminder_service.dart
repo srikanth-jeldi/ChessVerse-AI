@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:timezone/data/latest.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
@@ -12,6 +13,15 @@ import '../app_preferences.dart';
 import '../live_coach_localizations.dart';
 import 'tournament_reminder_localizations.dart';
 import 'pending_reminder_cleanup.dart';
+
+enum NotificationDestination {
+  inbox,
+  dailyChallenge,
+  dailyStreak,
+  play,
+  match,
+  analysis,
+}
 
 @immutable
 class NotificationOpenRequest {
@@ -34,15 +44,40 @@ class NotificationOpenRequest {
     );
   }
 
+  NotificationDestination? get destination => switch (actionType) {
+    'NOTIFICATIONS' => NotificationDestination.inbox,
+    'DAILY_PUZZLE' => NotificationDestination.dailyChallenge,
+    'STREAK_MILESTONE' ||
+    'STREAK_REMINDER' => NotificationDestination.dailyStreak,
+    String action when action.startsWith('STREAK_REMINDER_DAY_') =>
+      NotificationDestination.dailyStreak,
+    'DAILY_GAME_REMINDER' => NotificationDestination.play,
+    'MATCH' ||
+    'TOURNAMENT_MATCH_READY' ||
+    'CHALLENGE_ACCEPTED' => NotificationDestination.match,
+    'ANALYSIS' || 'REVIEW' => NotificationDestination.analysis,
+    _ => null,
+  };
+
   int? get communitySection => switch (actionType) {
     'CLUB' || 'CLUB_INVITE' || 'CLUB_JOINED' => 1,
-    'TOURNAMENT' || 'TOURNAMENTS' || 'TOURNAMENT_REMINDER' ||
-    'TOURNAMENT_REGISTERED' || 'TOURNAMENT_RESCHEDULED' ||
-    'TOURNAMENT_CANCELLED' || 'CLUB_TOURNAMENT_CREATED' => 2,
+    'TOURNAMENT' ||
+    'TOURNAMENTS' ||
+    'TOURNAMENT_REMINDER' ||
+    'TOURNAMENT_REGISTERED' ||
+    'TOURNAMENT_RESCHEDULED' ||
+    'TOURNAMENT_CANCELLED' ||
+    'CLUB_TOURNAMENT_CREATED' => 2,
     'CHAT' || 'MESSAGE_RECEIVED' => 3,
-    'CHALLENGE' || 'CHALLENGE_RECEIVED' || 'CHALLENGE_DECLINED' ||
-    'COMMUNITY' || 'FRIEND' || 'FRIEND_REQUEST' || 'FRIEND_ONLINE' ||
-    'FRIEND_ACCEPTED' || 'FRIEND_DECLINED' => 0,
+    'CHALLENGE' ||
+    'CHALLENGE_RECEIVED' ||
+    'CHALLENGE_DECLINED' ||
+    'COMMUNITY' ||
+    'FRIEND' ||
+    'FRIEND_REQUEST' ||
+    'FRIEND_ONLINE' ||
+    'FRIEND_ACCEPTED' ||
+    'FRIEND_DECLINED' => 0,
     _ => null,
   };
 
@@ -53,6 +88,15 @@ class NotificationOpenRequest {
 
   static NotificationOpenRequest? decode(String? payload) {
     if (payload == null || payload.isEmpty) return null;
+    // Reminders already scheduled by older app versions can still be tapped.
+    switch (payload) {
+      case 'open_play':
+        return const NotificationOpenRequest(actionType: 'DAILY_GAME_REMINDER');
+      case 'open_tournaments':
+        return const NotificationOpenRequest(actionType: 'TOURNAMENTS');
+      case 'open_weekly_report':
+        return const NotificationOpenRequest(actionType: 'ANALYSIS');
+    }
     try {
       final Object? decoded = jsonDecode(payload);
       if (decoded is! Map<String, dynamic>) return null;
@@ -81,17 +125,16 @@ class DailyReminderService {
   static const int _scheduledPlayReminderCount = 28;
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
+  static const MethodChannel _notificationChannel = MethodChannel(
+    'dexterous.com/flutter/local_notifications',
+  );
   bool _initialized = false;
   bool _enabled = false;
   static const AppPreferences _preferences = AppPreferences();
   static const String _activityKey = 'playReminderLastActivity';
   static const String _preferredHourKey = 'playReminderPreferredHour';
-  bool _pendingPlayOpen = false;
-  bool _pendingTournamentOpen = false;
-  bool _pendingWeeklyReportOpen = false;
-  final ValueNotifier<int> playOpenRequests = ValueNotifier<int>(0);
-  final ValueNotifier<int> tournamentOpenRequests = ValueNotifier<int>(0);
-  final ValueNotifier<int> weeklyReportOpenRequests = ValueNotifier<int>(0);
+  static const String _reminderPlanRefreshDateKey =
+      'playReminderPlanRefreshDate';
   final ValueNotifier<int> actionOpenRequests = ValueNotifier<int>(0);
   NotificationOpenRequest? _pendingActionOpen;
 
@@ -114,8 +157,10 @@ class DailyReminderService {
     );
     final NotificationAppLaunchDetails? launchDetails = await _plugin
         .getNotificationAppLaunchDetails();
-    if (launchDetails?.didNotificationLaunchApp ?? false) {
-      _handleNotificationResponse(launchDetails!.notificationResponse!);
+    final launchResponse = launchDetails?.notificationResponse;
+    if (launchDetails?.didNotificationLaunchApp == true &&
+        launchResponse != null) {
+      _handleNotificationResponse(launchResponse);
     }
     _initialized = true;
     AppLanguageController.effectiveLanguageChanges.addListener(
@@ -127,20 +172,7 @@ class DailyReminderService {
     final NotificationOpenRequest? request = NotificationOpenRequest.decode(
       response.payload,
     );
-    if (request != null) {
-      openAction(request);
-      return;
-    }
-    if (response.payload == 'open_play') {
-      _pendingPlayOpen = true;
-      playOpenRequests.value += 1;
-    } else if (response.payload == 'open_tournaments') {
-      _pendingTournamentOpen = true;
-      tournamentOpenRequests.value += 1;
-    } else if (response.payload == 'open_weekly_report') {
-      _pendingWeeklyReportOpen = true;
-      weeklyReportOpenRequests.value += 1;
-    }
+    if (request != null) openAction(request);
   }
 
   void openAction(NotificationOpenRequest request) {
@@ -152,30 +184,6 @@ class DailyReminderService {
     final NotificationOpenRequest? request = _pendingActionOpen;
     _pendingActionOpen = null;
     return request;
-  }
-
-  bool get hasPendingPlayOpen => _pendingPlayOpen;
-
-  bool takePendingPlayOpen() {
-    if (!_pendingPlayOpen) return false;
-    _pendingPlayOpen = false;
-    return true;
-  }
-
-  bool get hasPendingTournamentOpen => _pendingTournamentOpen;
-
-  bool takePendingTournamentOpen() {
-    if (!_pendingTournamentOpen) return false;
-    _pendingTournamentOpen = false;
-    return true;
-  }
-
-  bool get hasPendingWeeklyReportOpen => _pendingWeeklyReportOpen;
-
-  bool takePendingWeeklyReportOpen() {
-    if (!_pendingWeeklyReportOpen) return false;
-    _pendingWeeklyReportOpen = false;
-    return true;
   }
 
   Future<bool> enable() async {
@@ -198,7 +206,7 @@ class DailyReminderService {
 
     _enabled = true;
     // Remove the legacy fixed 7 PM reminder when upgrading an installation.
-    await _plugin.cancel(_notificationId);
+    await _cancelNotificationIds(<int>{_notificationId});
     final String saved = await _preferences.readString(
       _activityKey,
       fallback: '',
@@ -215,6 +223,10 @@ class DailyReminderService {
     }
     await _schedulePlayReminders(activity);
     await _scheduleDailyPuzzle(activity.hour);
+    await _preferences.writeString(
+      _reminderPlanRefreshDateKey,
+      _dateKey(activity),
+    );
     final String language = await AppLanguageController.effectiveCode();
     final AcademyStoryLocalizations academy = AcademyStoryLocalizations(
       language,
@@ -246,7 +258,7 @@ class DailyReminderService {
         ),
         iOS: DarwinNotificationDetails(),
       ),
-      payload: 'open_weekly_report',
+      payload: const NotificationOpenRequest(actionType: 'ANALYSIS').encode(),
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
     );
@@ -257,10 +269,12 @@ class DailyReminderService {
     if (kIsWeb) return;
     await initialize();
     _enabled = false;
-    await _plugin.cancel(_notificationId);
-    await _plugin.cancel(_weeklyReportNotificationId);
-    await _plugin.cancel(_dailyPuzzleNotificationId);
-    await _cancelPlayReminders();
+    await _cancelNotificationIds(<int>{
+      _notificationId,
+      _weeklyReportNotificationId,
+      _dailyPuzzleNotificationId,
+      ..._playReminderIds,
+    });
   }
 
   /// Resets the inactivity clock whenever the player opens Play or starts a
@@ -274,12 +288,43 @@ class DailyReminderService {
       activity.toUtc().toIso8601String(),
     );
     await _preferences.writeString(_preferredHourKey, '${activity.hour}');
+    final String refreshedOn = await _preferences.readString(
+      _reminderPlanRefreshDateKey,
+      fallback: '',
+    );
+    if (refreshedOn == _dateKey(activity)) return;
     await _schedulePlayReminders(activity);
     await _scheduleDailyPuzzle(activity.hour);
+    await _preferences.writeString(
+      _reminderPlanRefreshDateKey,
+      _dateKey(activity),
+    );
   }
 
-  Future<void> _cancelPlayReminders() async {
-    await cancelObsoleteReminders(_plugin, ownedIds: _playReminderIds);
+  String _dateKey(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+
+  Future<void> cancelNotificationIds(Iterable<int> ids) =>
+      _cancelNotificationIds(ids.toSet());
+
+  Future<void> _cancelNotificationIds(Set<int> ids) async {
+    if (ids.isEmpty) return;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // The Android plugin's single-ID cancel deserializes and serializes its
+      // entire scheduled-notification cache on the UI thread for every ID.
+      // Use its batched native operation so many reminders require one cache
+      // pass, performed off the UI thread.
+      await _notificationChannel.invokeMethod<void>(
+        'cancelMultiple',
+        <String, Object>{'ids': ids.toList(growable: false)},
+      );
+      return;
+    }
+    for (final int id in ids) {
+      await _plugin.cancel(id);
+    }
   }
 
   Set<int> get _playReminderIds => <int>{
@@ -298,8 +343,8 @@ class DailyReminderService {
     // Future IDs are replaced in place. Only cancel pending IDs no longer in
     // the plan, avoiding the old burst of 28 main-thread PendingIntent calls.
     await cancelObsoleteReminders(
-      _plugin,
       ownedIds: _playReminderIds,
+      cancelIds: _cancelNotificationIds,
       retainedIds: <int>{
         for (int index = 0; index < plan.length; index++)
           if (plan[index].isAfter(now)) _playReminderIdBase + index,
@@ -328,7 +373,9 @@ class DailyReminderService {
           ),
           iOS: DarwinNotificationDetails(),
         ),
-        payload: 'open_play',
+        payload: const NotificationOpenRequest(
+          actionType: 'DAILY_GAME_REMINDER',
+        ).encode(),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     }
@@ -446,9 +493,7 @@ class DailyReminderService {
     if (kIsWeb) return;
     await initialize();
     final int base = _tournamentNotificationBase(tournamentId);
-    for (int index = 0; index < 3; index++) {
-      await _plugin.cancel(base + index);
-    }
+    await _cancelNotificationIds(<int>{base, base + 1, base + 2});
   }
 
   int _tournamentNotificationBase(String value) {

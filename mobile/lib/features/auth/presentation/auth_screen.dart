@@ -13,6 +13,7 @@ import '../../../core/auth/facebook_sdk_ready.dart';
 import '../../../core/config/app_config.dart';
 import '../../../core/diagnostics/app_diagnostics.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/zoko_preview/zoko_preview.dart';
 import '../data/auth_api.dart';
 import '../data/auth_session_store.dart';
 import '../data/guest_progress_merge.dart';
@@ -94,7 +95,7 @@ class _AuthScreenState extends State<AuthScreen> {
   void initState() {
     super.initState();
     unawaited(_restoreRememberMePreference());
-    if (kIsWeb) {
+    if (kIsWeb && !ZokoPreview.enabled) {
       unawaited(_initializeGoogleForWeb());
     }
   }
@@ -125,6 +126,9 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (ZokoPreview.enabled && widget.googleChatOnly) {
+      return const Scaffold(body: SizedBox.shrink());
+    }
     if (widget.googleChatOnly) {
       return Scaffold(
         appBar: AppBar(title: const Text('Google')),
@@ -426,12 +430,14 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
           ),
           const SizedBox(height: 10),
-          if (!compactLandscape) const LoginBonusMessage(),
-          const UiText(
-            'Start instantly as a guest, or sign in to keep your rating, games and learning progress on every device.',
+          if (!compactLandscape && !ZokoPreview.enabled) const LoginBonusMessage(),
+          UiText(
+            ZokoPreview.enabled
+                ? 'Start instantly as a guest.'
+                : 'Start instantly as a guest, or sign in to keep your rating, games and learning progress on every device.',
             maxLines: 3,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
+            style: const TextStyle(
               color: AppColors.textSecondary,
               fontSize: 15,
               height: 1.5,
@@ -463,8 +469,8 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             ),
           ),
-          const SizedBox(height: 12),
-          OutlinedButton.icon(
+          if (!ZokoPreview.enabled) const SizedBox(height: 12),
+          if (!ZokoPreview.enabled) OutlinedButton.icon(
             key: const ValueKey<String>('open-account-access'),
             onPressed: () => setState(() => _showAccountForm = true),
             style: OutlinedButton.styleFrom(
@@ -711,11 +717,13 @@ class _AuthScreenState extends State<AuthScreen> {
           const _DividerLabel('or'),
           SizedBox(height: dense ? 9 : 16),
           _premiumGuestButton(),
-          SizedBox(height: dense ? 9 : 17),
-          const _DividerLabel('or continue with'),
-          SizedBox(height: dense ? 8 : 14),
+          if (!ZokoPreview.enabled) ...<Widget>[
+            SizedBox(height: dense ? 9 : 17),
+            const _DividerLabel('or continue with'),
+            SizedBox(height: dense ? 8 : 14),
+          ],
         ],
-        _premiumSocialButtons(),
+        if (!ZokoPreview.enabled) _premiumSocialButtons(),
         if (widget.guestUpgradeToken != null) ...<Widget>[
           SizedBox(height: dense ? 10 : 14),
           OutlinedButton.icon(
@@ -1391,7 +1399,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                           ),
                         const SizedBox(height: 10),
-                        Row(
+                        if (!ZokoPreview.enabled) Row(
                           children: <Widget>[
                             Expanded(
                               child: kIsWeb
@@ -1412,9 +1420,9 @@ class _AuthScreenState extends State<AuthScreen> {
                             ),
                           ],
                         ),
-                        if (widget.guestUpgradeToken == null)
+                        if (!ZokoPreview.enabled && widget.guestUpgradeToken == null)
                           const SizedBox(height: 10),
-                        if (widget.guestUpgradeToken == null)
+                        if (!ZokoPreview.enabled && widget.guestUpgradeToken == null)
                           OutlinedButton.icon(
                             onPressed: _loading ? null : _signInWithFacebook,
                             icon: const Icon(Icons.facebook_rounded),

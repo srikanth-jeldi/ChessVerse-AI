@@ -3,9 +3,48 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:chessverse_ai/core/app_language.dart';
 import 'package:chessverse_ai/core/app_ui_localizations.dart';
+import 'package:chessverse_ai/features/leaderboard/data/leaderboard_api.dart';
 import 'package:chessverse_ai/features/leaderboard/presentation/coin_rankings_screen.dart';
 
 void main() {
+  testWidgets('failed pull-to-refresh and retry stay in the rankings screen', (
+    tester,
+  ) async {
+    await UiCopy.load('en');
+    var attempts = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CoinRankingsScreen(
+          onRating: () {},
+          loader: (_) async {
+            attempts++;
+            if (attempts == 2 || attempts == 3) {
+              throw const LeaderboardException('Cannot reach the leaderboard.');
+            }
+            return {'entries': <Map<String, dynamic>>[]};
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final refresh = tester.widget<RefreshIndicator>(
+      find.byType(RefreshIndicator),
+    );
+    final refreshFinished = expectLater(refresh.onRefresh(), completes);
+    await tester.pumpAndSettle();
+    await refreshFinished;
+    final retry = find.widgetWithText(FilledButton, 'Retry');
+    expect(retry, findsOneWidget);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(retry, findsOneWidget);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(find.byType(RefreshIndicator), findsOneWidget);
+    expect(attempts, 4);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final language in AppLanguageController.supported.where(
     (l) => l.code != 'system',
   )) {

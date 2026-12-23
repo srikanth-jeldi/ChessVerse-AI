@@ -968,8 +968,8 @@ class _AppearancePreview extends StatelessWidget {
         );
       default:
         return const _PreviewPalette(
-          light: Color(0xFFD8C3A5),
-          dark: Color(0xFF7A4F2A),
+          light: AppColors.royalWalnutLightSquare,
+          dark: AppColors.royalWalnutDarkSquare,
           frame: Color(0xFF342113),
         );
     }

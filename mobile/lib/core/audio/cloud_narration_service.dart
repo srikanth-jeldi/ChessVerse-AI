@@ -25,6 +25,13 @@ class CloudNarrationService {
   }) : _client = client ?? http.Client(),
        _player = player ?? AudioPlayer(playerId: 'chessverse-cloud-narration'),
        _preferImmediateLocal = preferImmediateLocal ?? kIsWeb {
+    void handlePlaybackError(Object error, StackTrace stack) {
+      // Native media failures can arrive after play() completes. Stop the
+      // narration indicator and keep optional audio from reaching the global
+      // uncaught-error handler.
+      onStateChanged?.call(CloudNarrationState.stopped);
+    }
+
     _stateSubscription = _player.onPlayerStateChanged.listen((
       PlayerState state,
     ) {
@@ -33,9 +40,10 @@ class CloudNarrationService {
         PlayerState.paused => CloudNarrationState.paused,
         _ => CloudNarrationState.stopped,
       });
-    });
+    }, onError: handlePlaybackError);
     _completeSubscription = _player.onPlayerComplete.listen(
       (_) => onStateChanged?.call(CloudNarrationState.stopped),
+      onError: handlePlaybackError,
     );
     {
       _localTts.setStartHandler(
@@ -82,13 +90,20 @@ class CloudNarrationService {
     required String text,
     required String language,
     bool allowLocalFallback = true,
+    Duration cloudTimeout = const Duration(seconds: 8),
+    bool waitForLocalCompletion = true,
     String tone = 'neutral',
     String voiceGender = 'female',
     bool Function()? canSpeak,
   }) async {
     bool current() => !_disposed && (canSpeak?.call() ?? true);
     Future<bool> fallback(String text) async => current() && allowLocalFallback
-        ? _speakLocalFallback(text, language)
+        ? _speakLocalFallback(
+            text,
+            language,
+            canSpeak: current,
+            waitForCompletion: waitForLocalCompletion,
+          )
         : false;
     if (!current()) return false;
     final String cleanText = text.trim();
@@ -115,7 +130,7 @@ class CloudNarrationService {
         cacheKey,
         tone,
         voiceGender,
-      ).timeout(const Duration(seconds: 8));
+      ).timeout(cloudTimeout);
       if (!current()) return false;
       if (audio == null) {
         return await fallback(cleanText);
@@ -237,7 +252,13 @@ class CloudNarrationService {
     return audio;
   }
 
-  Future<bool> _speakLocalFallback(String text, String language) async {
+  Future<bool> _speakLocalFallback(
+    String text,
+    String language, {
+    required bool Function() canSpeak,
+    required bool waitForCompletion,
+  }) async {
+    if (!canSpeak()) return false;
     final Future<bool> Function(String, String)? localSpeaker = _localSpeaker;
     if (localSpeaker != null) return localSpeaker(text, language);
     try {
@@ -310,7 +331,8 @@ class CloudNarrationService {
       await _localTts.setSpeechRate(kIsWeb ? .90 : .48);
       await _localTts.setPitch(1.0);
       await _localTts.setVolume(1.0);
-      if (!kIsWeb) await _localTts.awaitSpeakCompletion(true);
+      if (!kIsWeb) await _localTts.awaitSpeakCompletion(waitForCompletion);
+      if (!canSpeak()) return false;
       _localText = text;
       _usingLocalTts = true;
       onStateChanged?.call(CloudNarrationState.playing);

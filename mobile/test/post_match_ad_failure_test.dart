@@ -32,7 +32,10 @@ void main() {
     deliverLoaded = false;
     pendingLoad = null;
     pendingDispose = null;
-    FlutterSecureStorage.setMockInitialValues({});
+    // These disposal and cooldown cases require an eligible returning player.
+    FlutterSecureStorage.setMockInitialValues({
+      'settings.ads.firstCompletedGame': 'previous-game',
+    });
     messenger.setMockMethodCallHandler(environment, (_) async => false);
     messenger.setMockMethodCallHandler(instanceManager.channel, (call) async {
       if (call.method == 'MobileAds#initialize') {
@@ -89,7 +92,7 @@ void main() {
   );
 
   test(
-    'first match shows once and subsequent match respects cooldown',
+    'first eligible match shows once and subsequent match respects cooldown',
     () async {
       deliverLoaded = true;
       await service.load();

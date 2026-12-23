@@ -20,6 +20,40 @@ void main() {
         .setMockMethodCallHandler(connectivity, null);
   });
 
+  testWidgets('portal needs two slow probes and clears on a healthy reply', (
+    tester,
+  ) async {
+    final controller = NetworkHealthController.forTesting(
+      NetworkHealth.online,
+      confirmSlow: true,
+    );
+    addTearDown(controller.dispose);
+    var responds = false;
+    await http.runWithClient(
+      () async {
+        Future<void> probe() async {
+          final result = controller.checkNow();
+          await tester.pump();
+          await tester.pump(const Duration(seconds: 8));
+          await result;
+        }
+
+        await probe();
+        expect(controller.health, NetworkHealth.online);
+        await probe();
+        expect(controller.health, NetworkHealth.slow);
+        responds = true;
+        await probe();
+        expect(controller.health, NetworkHealth.online);
+      },
+      () => MockClient(
+        (_) => responds
+            ? Future.value(http.Response('{}', 200))
+            : Completer<http.Response>().future,
+      ),
+    );
+  });
+
   for (final message in [
     'Network is unreachable',
     'Failed host lookup',

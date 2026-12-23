@@ -1,19 +1,13 @@
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-
-/// Cancel only obsolete scheduled reminders owned by this caller. Cancelling
-/// absent IDs still asks Android for a PendingIntent through a binder call.
-/// A schedule using the same ID replaces it, so retained IDs need no cancel.
-Future<void> cancelObsoleteReminders(
-  FlutterLocalNotificationsPlugin plugin, {
+/// Cancels only owned reminder IDs that are no longer in the current plan.
+/// Native cancellation runs in one background batch; querying the plugin's
+/// pending list first would deserialize its cache on Android's UI thread.
+Future<void> cancelObsoleteReminders({
   required Set<int> ownedIds,
   Set<int> retainedIds = const <int>{},
+  required Future<void> Function(Set<int> ids) cancelIds,
 }) async {
-  final pending = await plugin.pendingNotificationRequests();
-  final obsolete = pending
-      .map((request) => request.id)
-      .where((id) => ownedIds.contains(id) && !retainedIds.contains(id))
-      .toSet();
-  for (final id in obsolete) {
-    await plugin.cancel(id);
+  final obsolete = ownedIds.difference(retainedIds);
+  if (obsolete.isNotEmpty) {
+    await cancelIds(obsolete);
   }
 }

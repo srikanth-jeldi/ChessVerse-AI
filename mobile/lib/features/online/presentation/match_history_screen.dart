@@ -2091,10 +2091,12 @@ class _OnlineMatchReplayScreenState extends State<OnlineMatchReplayScreen> {
     final OnlineMatchDto match = widget.match;
     final _MatchPresentation presentation = _MatchPresentation(match);
     final bool flipped = match.yourColor.toLowerCase() == 'black';
+    final bool tournamentResultOnly =
+        match.isTournamentMatch && match.moves.isEmpty;
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const UiText('GAME REPLAY'),
+        title: UiText(tournamentResultOnly ? 'Match result' : 'GAME REPLAY'),
         backgroundColor: const Color(0xD9071827),
       ),
       body: SafeArea(
@@ -2107,76 +2109,90 @@ class _OnlineMatchReplayScreenState extends State<OnlineMatchReplayScreen> {
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
               children: <Widget>[
                 _ReplayPlayers(match: match, presentation: presentation),
-                const SizedBox(height: 14),
-                Center(
-                  child: SizedBox.square(
-                    dimension: boardSize - 32,
-                    child: _ReplayBoard(
-                      pieces: _positions[_ply],
-                      flipped: flipped,
-                      lastMove: _ply == 0 ? null : match.moves[_ply - 1].uci,
+                if (tournamentResultOnly)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 16),
+                    child: UiText('No moves were played.'),
+                  ),
+                if (!tournamentResultOnly) ...<Widget>[
+                  const SizedBox(height: 14),
+                  Center(
+                    child: SizedBox.square(
+                      dimension: boardSize - 32,
+                      child: _ReplayBoard(
+                        pieces: _positions[_ply],
+                        flipped: flipped,
+                        lastMove: _ply == 0 ? null : match.moves[_ply - 1].uci,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  _ply == 0
-                      ? 'Starting position'
-                      : 'Move $_ply of ${match.moves.length}: ${match.moves[_ply - 1].uci}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                Slider(
-                  key: const ValueKey<String>('game-replay-slider'),
-                  value: _ply.toDouble(),
-                  max: match.moves.length.toDouble().clamp(1, double.infinity),
-                  divisions: match.moves.isEmpty ? null : match.moves.length,
-                  label: '$_ply',
-                  onChanged: match.moves.isEmpty
-                      ? null
-                      : (double value) => setState(
-                          () =>
-                              _ply = value.round().clamp(0, match.moves.length),
+                  const SizedBox(height: 14),
+                  Text(
+                    _ply == 0
+                        ? 'Starting position'
+                        : 'Move $_ply of ${match.moves.length}: ${match.moves[_ply - 1].uci}',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                  Slider(
+                    key: const ValueKey<String>('game-replay-slider'),
+                    value: _ply.toDouble(),
+                    max: match.moves.length.toDouble().clamp(
+                      1,
+                      double.infinity,
+                    ),
+                    divisions: match.moves.isEmpty ? null : match.moves.length,
+                    label: '$_ply',
+                    onChanged: match.moves.isEmpty
+                        ? null
+                        : (double value) => setState(
+                            () => _ply = value.round().clamp(
+                              0,
+                              match.moves.length,
+                            ),
+                          ),
+                  ),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _ply == 0
+                              ? null
+                              : () => setState(() => _ply--),
+                          icon: const Icon(Icons.skip_previous_rounded),
+                          label: const UiActionText('Previous'),
                         ),
-                ),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _ply == 0
-                            ? null
-                            : () => setState(() => _ply--),
-                        icon: const Icon(Icons.skip_previous_rounded),
-                        label: const UiActionText('Previous'),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _ply == match.moves.length
-                            ? null
-                            : () => setState(() => _ply++),
-                        icon: const Icon(Icons.skip_next_rounded),
-                        label: const UiActionText('Next'),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _ply == match.moves.length
+                              ? null
+                              : () => setState(() => _ply++),
+                          icon: const Icon(Icons.skip_next_rounded),
+                          label: const UiActionText('Next'),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 7,
-                  runSpacing: 7,
-                  children: List<Widget>.generate(match.moves.length, (int i) {
-                    final bool active = _ply == i + 1;
-                    return ActionChip(
-                      backgroundColor: active
-                          ? AppColors.accentGold
-                          : const Color(0xFF102435),
-                      label: Text('${i + 1}. ${match.moves[i].uci}'),
-                      onPressed: () => setState(() => _ply = i + 1),
-                    );
-                  }),
-                ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 7,
+                    runSpacing: 7,
+                    children: List<Widget>.generate(match.moves.length, (
+                      int i,
+                    ) {
+                      final bool active = _ply == i + 1;
+                      return ActionChip(
+                        backgroundColor: active
+                            ? AppColors.accentGold
+                            : const Color(0xFF102435),
+                        label: Text('${i + 1}. ${match.moves[i].uci}'),
+                        onPressed: () => setState(() => _ply = i + 1),
+                      );
+                    }),
+                  ),
+                ],
               ],
             );
           },
@@ -2200,7 +2216,7 @@ class _ReplayPlayers extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: <Widget>[
             Expanded(child: UiText('You • {0}', values: [match.yourColor])),
-            Text(
+            UiText(
               presentation.outcome,
               style: TextStyle(
                 color: presentation.accent,
@@ -2218,9 +2234,21 @@ class _ReplayPlayers extends StatelessWidget {
         ),
         const SizedBox(height: 5),
         Text(
-          '${presentation.reason} • ${_formatDuration(match.durationSeconds)} • ${match.result ?? '—'}',
+          presentation.tournamentResultExplanation == null
+              ? '${presentation.reason} • ${_formatDuration(match.durationSeconds)} • ${match.result ?? '—'}'
+              : match.result ?? '—',
           style: const TextStyle(color: Color(0xFF8FA5B1), fontSize: 12),
         ),
+        if (presentation.tournamentResultExplanation
+            case final String explanation)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: UiText(
+              explanation,
+              values: presentation.tournamentResultPlayers,
+              textAlign: TextAlign.center,
+            ),
+          ),
       ],
     ),
   );
@@ -2339,7 +2367,9 @@ class _MatchPresentation {
       : (match.whitePlayerName ?? 'Opponent');
   String? get opponentPhotoUrl =>
       white ? match.blackPlayerPhotoUrl : match.whitePlayerPhotoUrl;
-  String get outcome => draw
+  String get outcome => match.resultReason == 'TOURNAMENT_DOUBLE_FORFEIT'
+      ? 'Both players forfeited'
+      : draw
       ? 'DRAW'
       : won
       ? 'VICTORY'
@@ -2354,6 +2384,20 @@ class _MatchPresentation {
             : '${word[0].toUpperCase()}${word.substring(1)}',
       )
       .join(' ');
+  String? get tournamentResultExplanation {
+    if (!match.isTournamentMatch) return null;
+    if (match.resultReason == 'TOURNAMENT_DOUBLE_FORFEIT') {
+      return 'Neither player was present at the deadline.';
+    }
+    if (match.resultReason != 'OPPONENT_LEFT') return null;
+    return match.moves.isEmpty
+        ? '{0} did not join or return in time. {1} won by walkover.'
+        : '{0} disconnected and did not return in time.';
+  }
+
+  List<String> get tournamentResultPlayers => match.result == '1-0'
+      ? [match.blackPlayerName ?? 'Black', match.whitePlayerName ?? 'White']
+      : [match.whitePlayerName ?? 'White', match.blackPlayerName ?? 'Black'];
   Color get accent => draw
       ? AppColors.accentGold
       : won

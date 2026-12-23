@@ -17,6 +17,7 @@ class _DeviceSessionsScreenState extends State<DeviceSessionsScreen> {
   StoredAuthSession? _session;
   List<Map<String, dynamic>> _devices = <Map<String, dynamic>>[];
   bool _loading = true;
+  bool _actionPending = false;
   String? _error;
 
   @override
@@ -50,19 +51,40 @@ class _DeviceSessionsScreenState extends State<DeviceSessionsScreen> {
     }
   }
 
-  Future<void> _revoke(String id) async {
+  Future<void> _changeSessions({String? deviceId}) async {
     final StoredAuthSession? session = _session;
-    if (session == null) return;
-    await _api.revokeSession(session.token, id);
-    await _load();
-  }
-
-  Future<void> _logoutAll() async {
-    final StoredAuthSession? session = _session;
-    if (session == null) return;
-    await _api.logoutAll(session.token);
-    await _store.clearSession();
-    if (mounted) Navigator.pop(context, true);
+    if (session == null || _actionPending) return;
+    setState(() => _actionPending = true);
+    try {
+      if (deviceId != null) {
+        await _api.revokeSession(session.token, deviceId);
+        if (mounted) await _load();
+      } else {
+        await _api.logoutAll(session.token);
+        final current = await _store.read(allowRefresh: true);
+        if (current != null && current.token != session.token) {
+          if (mounted) await _load();
+          return;
+        }
+        await _store.clearSession();
+        if (mounted) Navigator.pop(context, true);
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: UiText(
+            error is AuthApiException
+                ? error.statusCode == 401
+                      ? 'Your session has expired. Please sign in again.'
+                      : error.message
+                : 'Could not sign out devices. Please try again.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actionPending = false);
+    }
   }
 
   @override
@@ -103,13 +125,17 @@ class _DeviceSessionsScreenState extends State<DeviceSessionsScreen> {
                         : IconButton(
                             tooltip: uiText(context, 'Sign out device'),
                             icon: const Icon(Icons.logout_rounded),
-                            onPressed: () => _revoke(device['id'] as String),
+                            onPressed: _actionPending
+                                ? null
+                                : () => _changeSessions(
+                                    deviceId: device['id'] as String,
+                                  ),
                           ),
                   ),
                 ),
               const SizedBox(height: 20),
               OutlinedButton.icon(
-                onPressed: _logoutAll,
+                onPressed: _actionPending ? null : _changeSessions,
                 icon: const Icon(Icons.phonelink_erase_rounded),
                 label: const UiActionText('Sign out on all devices'),
               ),

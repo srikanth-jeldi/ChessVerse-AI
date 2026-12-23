@@ -36,6 +36,14 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    // Extract .so files at install time. This avoids ReLinker failures on
+    // OEM Android 11 builds that cannot read native libraries from APK splits.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
@@ -79,7 +87,10 @@ android {
         }
         release {
             isMinifyEnabled = true
-            isShrinkResources = true
+            // Flutter's runtime image/font inventory is stored in APK assets,
+            // not Android res/. Keep shrinking disabled until the release bundle
+            // asset inventory is verified; the rejected bundle was missing it.
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -94,6 +105,7 @@ android {
 
 dependencies {
     implementation("com.google.android.play:app-update:2.1.0")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 
     // google_mobile_ads pulls WorkManager transitively. Its legacy 2.7.0

@@ -391,7 +391,7 @@ class AuthOverlay extends StatelessWidget {
   final ValueChanged<String> onCodeChanged;
   final VoidCallback onSubmit;
   final VoidCallback onContinueDefault;
-  final VoidCallback onFacebookLogin;
+  final VoidCallback? onFacebookLogin;
   final VoidCallback onForgotPassword;
   final VoidCallback onResendCode;
   final VoidCallback onBackFromCode;
@@ -640,15 +640,17 @@ class AuthOverlay extends StatelessWidget {
                           icon: const Icon(Icons.person_pin_circle_outlined),
                           label: const UiActionText('Continue as Guest Player'),
                         ),
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          onPressed: loading ? null : onFacebookLogin,
-                          icon: const Icon(Icons.facebook_rounded),
-                          label: const UiActionText(
-                            'Facebook Login',
-                            overflow: TextOverflow.ellipsis,
+                        if (onFacebookLogin != null) ...<Widget>[
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: loading ? null : onFacebookLogin,
+                            icon: const Icon(Icons.facebook_rounded),
+                            label: const UiActionText(
+                              'Facebook Login',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
                       if (awaitingCode)
                         Wrap(

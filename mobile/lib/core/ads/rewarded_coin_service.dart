@@ -145,6 +145,8 @@ class RewardedCoinService {
   Future<RewardedCoinOutcome> show({
     required String playerId,
     required String token,
+    String? analyticsContext,
+    bool Function()? canShow,
   }) async {
     if (!supported || _showing) return RewardedCoinOutcome.unavailable;
     if (kIsWeb) {
@@ -177,7 +179,9 @@ class RewardedCoinService {
       if (!loaded || _ad == null) return RewardedCoinOutcome.unavailable;
     }
     // Another caller may have consumed this ad while we awaited the load.
-    if (_showing || _ad == null) return RewardedCoinOutcome.unavailable;
+    if (_showing || _ad == null || canShow?.call() == false) {
+      return RewardedCoinOutcome.unavailable;
+    }
     final lease = FullScreenAdGate.acquire();
     if (lease == null) return RewardedCoinOutcome.unavailable;
     _lease = lease;
@@ -186,11 +190,13 @@ class RewardedCoinService {
     final ad = _ad!;
     _ad = null;
     bool earned = false;
+    final placement =
+        analyticsContext ?? (_hintReward ? 'mistake_hint' : 'coin_shop');
     unawaited(
       AppAnalytics.logProductEvent(
         token: token,
         name: 'rewarded_ad_started',
-        context: _hintReward ? 'mistake_hint' : 'coin_shop',
+        context: placement,
       ),
     );
     ad.fullScreenContentCallback = FullScreenContentCallback(
@@ -200,7 +206,7 @@ class RewardedCoinService {
           AppAnalytics.logProductEvent(
             token: token,
             name: earned ? 'rewarded_ad_completed' : 'rewarded_ad_dismissed',
-            context: _hintReward ? 'mistake_hint' : 'coin_shop',
+            context: placement,
           ),
         );
         unawaited(

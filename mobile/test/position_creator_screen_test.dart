@@ -3,6 +3,31 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:chessverse_ai/features/play/presentation/position_creator_screen.dart';
 
 void main() {
+  testWidgets('king artwork keeps its proportions on board and palette',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    for (final size in [const Size(390, 844), const Size(1500, 1200)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(const MaterialApp(home: PositionCreatorScreen()));
+      await tester.pumpAndSettle();
+      for (final key in ['setup-square-e8', 'palette-bK']) {
+        final parent = find.byKey(ValueKey(key));
+        await tester.ensureVisible(parent);
+        await tester.pumpAndSettle();
+        final image = find.descendant(of: parent, matching: find.byType(Image));
+        expect(image, findsOneWidget);
+        expect(tester.widget<Image>(image).fit, BoxFit.contain);
+        final transform = tester.renderObject(image).getTransformTo(
+          tester.renderObject(parent),
+        );
+        expect(transform.entry(0, 0), closeTo(transform.entry(1, 1), .001),
+            reason: '$key must not stretch horizontally at $size');
+      }
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets(
     'learner inventory enforces each colour and piece limit, and restores erased stock',
     (tester) async {

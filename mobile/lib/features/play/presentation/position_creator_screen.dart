@@ -60,10 +60,9 @@ class _PositionCreatorScreenState extends State<PositionCreatorScreen> {
       _pieces.values.where((value) => value == piece).length;
 
   Widget _pieceImage(String piece) {
-    final image = Image.asset(_asset(piece), fit: BoxFit.contain);
-    // The black king artwork has a much narrower silhouette inside the same
-    // transparent canvas. Match the white king's visible width, not its height.
-    return piece == 'bK' ? Transform.scale(scaleX: 1.65, child: image) : image;
+    // Piece assets already have balanced silhouettes. Preserve their aspect
+    // ratio in both the board and inventory rather than stretching one side.
+    return Image.asset(_asset(piece), fit: BoxFit.contain);
   }
 
   PositionSetup get _setup => PositionSetup(

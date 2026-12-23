@@ -453,6 +453,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 
   String _draftId = DateTime.now().microsecondsSinceEpoch.toString();
+  final ZokoPreview _zokoPreview = ZokoPreview();
   String _initialGameFen = _standardInitialFen;
   bool get _localWhiteToMove =>
       positionWhiteToMove(_initialGameFen, _moves.length);
@@ -805,8 +806,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   final Map<String, Map<String, String>> _voiceCatalogs = {};
   int _voiceToggleEpoch = 0;
   DateTime? _lastVoiceError;
+  bool _winVoicePresented = false;
 
   void _stopLiveVoice({bool newGame = false}) {
+    if (newGame) _winVoicePresented = false;
     _voiceToggleEpoch++;
     _liveVoice.cancel(newGame: newGame);
     unawaited(_liveNarrator?.stop().catchError((Object _) {}));
@@ -858,7 +861,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           await _liveNarrator!.speak(
             text: text,
             language: language,
-            allowLocalFallback: false,
+            allowLocalFallback: true,
+            cloudTimeout: const Duration(seconds: 3),
+            waitForLocalCompletion: false,
             canSpeak: current,
             tone: tone,
             voiceGender: _voiceCoach.gender,
@@ -914,6 +919,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       classification: classification,
       isCurrent: () =>
           mounted &&
+          _gameResultTitle == null &&
           !_computerPaused &&
           _gameMode == GameMode.computer &&
           epoch == _moveReviewEpoch &&
@@ -936,6 +942,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   }
 
   BoardSkin _skin = BoardSkin.royalWalnut;
+  bool _ownsZokoRoyalPack = false;
   GameMode _gameMode = GameMode.computer;
   double _aiLevel = 4;
   AiBotStyle _aiStyle = AiBotStyle.balanced;
@@ -967,6 +974,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   String? _gameResultDetail;
   bool _resultVisible = true;
   bool _postGameActionInFlight = false;
+  bool _positionRetryUnlocked = false;
+  bool _positionRetryOpening = false;
   bool _checkWarningActive = false;
   bool _resultSaved = false;
   final PlayActivityTracker _playActivity = PlayActivityTracker();
@@ -987,7 +996,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   bool _soundEnabled = true;
   bool _showCoordinates = true;
   bool _showMoveHints = true;
-  bool _turnBannerVisible = true;
+  final _turnBannerVisible = ValueNotifier<bool>(true);
   bool _boardTouchedThisTurn = false;
   bool _landscapeCoachCollapsed = true;
   DailyChallengeDifficulty _dailyDifficulty = DailyChallengeDifficulty.medium;
@@ -1043,6 +1052,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     unawaited(_loadGamePreferences());
+    if (ZokoPreview.enabled && ZokoPreview.useRoyalPack) {
+      unawaited(_loadZokoRoyalPack());
+    }
     unawaited(_loadCoachLanguage());
     unawaited(_loadLiveVoice());
     AppLanguageController.effectiveLanguageChanges.addListener(
@@ -1158,7 +1170,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         if (_gameResultTitle == null) {
           setState(() {
             _gameResultTitle = 'Daily Challenge expired';
-            _gameResultDetail = 'Open the next puzzle to start a new 24-hour window.';
+            _gameResultDetail =
+                'Open the next puzzle to start a new 24-hour window.';
             _coachNote = _gameResultDetail!;
             _resultVisible = false;
           });
@@ -1243,6 +1256,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> _loadZokoRoyalPack() async {
+    final status = await ZokoPreview.store('owns');
+    if (mounted && status == 'owned') {
+      setState(() => _ownsZokoRoyalPack = true);
+    }
+  }
+
   Future<void> _loadGamePreferences() async {
     final List<Object> values = await Future.wait<Object>(<Future<Object>>[
       _preferences.readBool('sound', fallback: true),
@@ -1275,6 +1295,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _zokoPreview.updateGame(null);
+    ChessSoundService.instance.cancelPendingEffects();
     _liveVoice.cancel();
     unawaited(_liveNarrator?.dispose().catchError((Object _) {}));
     WidgetsBinding.instance.removeObserver(this);
@@ -1287,6 +1309,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _moveQualityTimer?.cancel();
     _aiWatchdogTimer?.cancel();
     _turnReminderTimer?.cancel();
+    _turnBannerVisible.dispose();
     _idleMoveHintTimer?.cancel();
     _onlinePollTimer?.cancel();
     unawaited(_onlineSocketSubscription?.cancel());
@@ -1386,6 +1409,28 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (ZokoPreview.enabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final match = _onlineMatch;
+        final playable =
+            !widget.spectatorMode &&
+            _gameResultTitle == null &&
+            !_draftConflict &&
+            (_gameMode != GameMode.computer || !_computerPaused);
+        _zokoPreview.updateGame(
+          !playable
+              ? null
+              : _gameMode != GameMode.online
+              ? '${_gameMode.name}:$_draftId'
+              : match != null &&
+                    match.isActive &&
+                    !match.awaitingTournamentPlayers
+              ? match.id
+              : null,
+        );
+      });
+    }
     final bool tournamentGuard =
         _onlineMatch?.isTournamentMatch == true &&
         _onlineMatch?.isActive == true &&
@@ -1480,7 +1525,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         ),
       );
     }
-    final BoardPalette palette = boardPalettes[_skin]!;
+    final useRoyalPack =
+        _ownsZokoRoyalPack &&
+        _onlineMatch?.isTournamentMatch != true &&
+        !useClassicWebBoardPieces;
+    final BoardPalette palette =
+        boardPalettes[useRoyalPack ? BoardSkin.emeraldArena : _skin]!;
     final bool sideToMoveWhite =
         _gameMode == GameMode.online && _onlineMatch != null
         ? _onlineMatch!.whiteToMove
@@ -1550,6 +1600,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               final bool wide =
                   constraints.maxWidth >= 980 && constraints.maxHeight >= 600;
               final bool compactLandscape = landscape && !wide;
+              final bool pinPreviewBoard =
+                  ZokoPreview.enabled &&
+                  !landscape &&
+                  constraints.maxHeight >= 620;
               const EdgeInsets pagePadding = EdgeInsets.zero;
               final double availableHeight =
                   constraints.maxHeight - pagePadding.vertical;
@@ -1599,6 +1653,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                         18
                   : compactLandscape
                   ? availableHeight - mobileHeaderHeight - turnHeight - 4
+                  : pinPreviewBoard
+                  ? availableHeight -
+                        mobileHeaderHeight -
+                        arenaRailsHeight -
+                        turnHeight -
+                        150
                   : boardWidth;
               // Portrait is a vertically scrolling composition. Limiting its
               // board by the viewport height left only ~145px for the online
@@ -1607,7 +1667,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               // page scroll to a properly sized coach panel below it.
               final double boardDimension = math.max(
                 0,
-                wide || compactLandscape
+                wide || compactLandscape || pinPreviewBoard
                     ? math.min(boardWidth, boardHeight)
                     : boardWidth,
               );
@@ -1620,7 +1680,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                   ? _onlineMatch!.result == '0-1'
                   : sideToMoveWhite;
 
-              final Widget board = ChessBoard(
+              final Widget chessBoard = ChessBoard(
                 pieces: _pieces,
                 selectedSquare: onlineBoardLocked ? null : _selectedSquare,
                 legalTargets: legalTargets,
@@ -1648,6 +1708,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 palette: palette,
                 onSquareTap: _handleSquareTap,
               );
+              final Widget board = useRoyalPack
+                  ? _RoyalPackAppearance(child: chessBoard)
+                  : chessBoard;
               final Widget arenaBoard = showOnlineArena
                   ? _OnlineArenaBoard(
                       board: BoardStage(palette: palette, child: board),
@@ -1668,6 +1731,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       compactOverlay: compactLandscape,
                       bottomAction:
                           !wide &&
+                              !ZokoPreview.enabled &&
                               !compactLandscape &&
                               !widget.spectatorMode &&
                               _signedIn &&
@@ -1783,13 +1847,77 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       onChanged: _toggleLiveVoice,
                     ),
                     TextButton.icon(
-                        onPressed: _changeVoiceCoach,
-                        icon: const Icon(Icons.record_voice_over),
-                        label: UiText(
-                          'Change coach: {0}',
-                          values: [_voiceCoach.name],
-                        ),
+                      onPressed: _changeVoiceCoach,
+                      icon: const Icon(Icons.record_voice_over),
+                      label: UiText(
+                        'Change coach: {0}',
+                        values: [_voiceCoach.name],
                       ),
+                    ),
+                    studioCoach,
+                  ],
+                );
+              }
+              if (_gameMode == GameMode.daily) {
+                studioCoach = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ValueListenableBuilder<int>(
+                      valueListenable: LocalGameArchive.activityRevision,
+                      builder: (context, _, _) {
+                        final streak = LocalGameArchive.stats().dailyStreak;
+                        final completed =
+                            LocalGameArchive.isDailyChallengeLocked;
+                        return Container(
+                          margin: const EdgeInsets.fromLTRB(8, 6, 8, 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xE60A1B2B),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: const Color(0x886DD8FF)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.local_fire_department_rounded,
+                                color: Color(0xFFFFD56B),
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    UiText(
+                                      'Daily streak: {0} days',
+                                      values: [streak],
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    UiText(
+                                      completed ? 'Today’s challenge complete' : 'Complete today’s puzzle to keep your streak',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFFB1C4D0),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (completed)
+                                const Icon(
+                                  Icons.check_circle_rounded,
+                                  color: Color(0xFF64E4BD),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
                     studioCoach,
                   ],
                 );
@@ -1808,23 +1936,27 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                   SizedBox(
                     key: const ValueKey('board-top-turn-slot'),
                     height: turnHeight,
-                    child: ClipRect(
-                      child:
-                          _signedIn &&
-                              _gameResultTitle == null &&
-                              yourTurn &&
-                              _turnBannerVisible
-                          ? _TurnBanner(
-                              label: _localizedLiveCoachText(
-                                _gameMode == GameMode.local
-                                    ? (_localWhiteToMove
-                                          ? 'PLAYER 1 • WHITE'
-                                          : 'PLAYER 2 • BLACK')
-                                    : 'YOUR TURN',
-                                _coachLanguageCode,
-                              ),
-                            )
-                          : null,
+                    // Isolate the recurring animation from the board and coach.
+                    child: RepaintBoundary(
+                      child: ClipRect(
+                        child: _signedIn && _gameResultTitle == null && yourTurn
+                            ? ValueListenableBuilder<bool>(
+                                valueListenable: _turnBannerVisible,
+                                builder: (_, visible, banner) =>
+                                    visible ? banner! : const SizedBox.shrink(),
+                                child: _TurnBanner(
+                                  label: _localizedLiveCoachText(
+                                    _gameMode == GameMode.local
+                                        ? (_localWhiteToMove
+                                              ? 'PLAYER 1 • WHITE'
+                                              : 'PLAYER 2 • BLACK')
+                                        : 'YOUR TURN',
+                                    _coachLanguageCode,
+                                  ),
+                                ),
+                              )
+                            : null,
+                      ),
                     ),
                   ),
                   Expanded(child: arenaBoard),
@@ -1843,6 +1975,55 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 builder: (_, limits) => limits.hasBoundedHeight && !boundedCoach
                     ? SingleChildScrollView(child: detail)
                     : detail,
+              );
+
+              final portraitHeader = CompactHeader(
+                onHome: _leaveGame,
+                onPause: _gameMode == GameMode.computer ? _leaveGame : null,
+                onProfile: _openProfile,
+                onReset: _confirmNewGame,
+                onLogout: _logout,
+              );
+              final portraitBoard = Center(
+                child: SizedBox(
+                  width: boardDimension,
+                  height: boardDimension + arenaRailsHeight + turnHeight,
+                  child: playArea,
+                ),
+              );
+              final portraitCoach = Padding(
+                key: const ValueKey<String>('mobile-ai-coach'),
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: studioCoach,
+              );
+              final portraitScroll = SingleChildScrollView(
+                key: const ValueKey<String>('portrait-game-scroll-view'),
+                padding: EdgeInsets.only(
+                  bottom: math.max(
+                    12,
+                    MediaQuery.viewPaddingOf(context).bottom + 12,
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (!ZokoPreview.enabled) portraitHeader,
+                    const SizedBox(height: 8),
+                    portraitBoard,
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: boundedCoach
+                          ? (constraints.maxHeight * .46).clamp(360.0, 440.0) *
+                                math.max(
+                                  1.0,
+                                  MediaQuery.textScalerOf(context).scale(16) /
+                                      16,
+                                )
+                          : null,
+                      child: portraitCoach,
+                    ),
+                  ],
+                ),
               );
 
               return Padding(
@@ -2019,67 +2200,32 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                             ),
                           ],
                         )
+                      else if (pinPreviewBoard)
+                        Column(
+                          key: const ValueKey<String>('pinned-preview-board'),
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            portraitHeader,
+                            const SizedBox(height: 8),
+                            portraitBoard,
+                            const SizedBox(height: 8),
+                            Expanded(child: portraitCoach),
+                            const SizedBox(height: 8),
+                          ],
+                        )
+                      else if (ZokoPreview.enabled)
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            portraitHeader,
+                            Expanded(child: portraitScroll),
+                          ],
+                        )
                       else
-                        SingleChildScrollView(
-                          key: const ValueKey<String>(
-                            'portrait-game-scroll-view',
-                          ),
-                          padding: EdgeInsets.only(
-                            bottom: math.max(
-                              12,
-                              MediaQuery.viewPaddingOf(context).bottom + 12,
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              CompactHeader(
-                                onHome: _leaveGame,
-                                onPause: _gameMode == GameMode.computer
-                                    ? _leaveGame
-                                    : null,
-                                onProfile: _openProfile,
-                                onReset: _confirmNewGame,
-                                onLogout: _logout,
-                              ),
-                              const SizedBox(height: 8),
-                              Center(
-                                child: SizedBox(
-                                  width: boardDimension,
-                                  height:
-                                      boardDimension +
-                                      arenaRailsHeight +
-                                      turnHeight,
-                                  child: playArea,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              SizedBox(
-                                key: const ValueKey<String>('mobile-ai-coach'),
-                                height: boundedCoach
-                                    ? (constraints.maxHeight * .46).clamp(
-                                            360.0,
-                                            440.0,
-                                          ) *
-                                          math.max(
-                                            1.0,
-                                            MediaQuery.textScalerOf(context)
-                                                    .scale(16) /
-                                                16,
-                                          )
-                                    : null,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                  ),
-                                  child: studioCoach,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
+                        portraitScroll,
 
-                      if (_signedIn &&
+                      if (!ZokoPreview.enabled &&
+                          _signedIn &&
                           _gameMode == GameMode.online &&
                           _onlineMatch?.isActive == true &&
                           (wide ||
@@ -2151,7 +2297,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                             },
                             onSubmit: _submitAuth,
                             onContinueDefault: _continueAsDefaultPlayer,
-                            onFacebookLogin: _showFacebookSetupMessage,
+                            onFacebookLogin: ZokoPreview.enabled
+                                ? null
+                                : _showFacebookSetupMessage,
                             onForgotPassword: _showPasswordResetDialog,
                             onResendCode: _resendVerificationCode,
                             onBackFromCode: () => setState(() {
@@ -3577,7 +3725,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     });
 
     if (moveCommitted && _gameMode != GameMode.online) {
-      _stopLiveVoice();
+      // Terminal moves have already scheduled victory narration, which stops
+      // the previous move voice itself. Do not cancel that new narration.
+      if (_gameResultTitle == null) _stopLiveVoice();
       _trackHumanPlay();
     }
     if (promotionSquare != null && promotionWhite != null) {
@@ -3641,9 +3791,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _boardTouchedThisTurn = true;
     _turnReminderTimer?.cancel();
     _scheduleIdleMoveHint(clearVisibleHint: true);
-    if (_turnBannerVisible && mounted) {
-      setState(() => _turnBannerVisible = false);
-    }
+    if (mounted) _turnBannerVisible.value = false;
   }
 
   void _restartTurnReminder() {
@@ -3651,7 +3799,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _turnReminderTimer?.cancel();
     _boardTouchedThisTurn = false;
     if (!mounted || _gameResultTitle != null) return;
-    setState(() => _turnBannerVisible = true);
+    _turnBannerVisible.value = true;
     _scheduleTurnReminderStep(showing: true);
   }
 
@@ -3662,7 +3810,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         if (!mounted || _boardTouchedThisTurn || _gameResultTitle != null) {
           return;
         }
-        setState(() => _turnBannerVisible = !showing);
+        _turnBannerVisible.value = !showing;
         _scheduleTurnReminderStep(showing: !showing);
       },
     );
@@ -3790,19 +3938,29 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         ply,
         reviewEpoch,
         voiceWindow: voiceWindow,
-        advice: advice == null ? null : reviewText,
+        advice: liveMoveReviewAdvice(
+          code: _coachLanguageCode,
+          classification: classification,
+          playedMove: playedMove,
+          bestMove: bestMove,
+          reply: opponentThreat,
+          explanation: explanation,
+          evidence: evidence is Map ? evidence : null,
+        ),
       );
       if (!mounted || reviewEpoch != _moveReviewEpoch) return;
       if (_moves.length <= reviewedBoardPly + 1) _scheduleMoveQualityDismiss();
     } on EngineApiException {
-      // Keep the immediate on-device coach feedback when analysis is offline.
-      if (mounted &&
-          reviewEpoch == _moveReviewEpoch &&
-          _liveVoice.enabled &&
-          _gameMode == GameMode.computer &&
-          (ModalRoute.of(context)?.isCurrent ?? false)) {
-        _showLiveVoiceError();
-      }
+      // A failed analysis is not a playback failure. Announce the move
+      // without claiming an engine evaluation.
+      await _speakMoveReview(
+        'Played',
+        ply,
+        reviewEpoch,
+        voiceWindow: voiceWindow,
+        advice: '${localizeLiveCoach('Your move', _coachLanguageCode)}: '
+            '${playedMove.substring(0, 2)} → ${playedMove.substring(2)}',
+      );
     }
   }
 
@@ -4034,6 +4192,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         final Map<String, dynamic> response = await _engineApi.bestMove(
           fen: _toFen(),
           level: _aiLevel.round(),
+          timeout: ZokoPreview.enabled
+              ? const Duration(milliseconds: 900)
+              : const Duration(seconds: 5),
         );
         final String uci = response['move'] as String? ?? '';
         if (uci.length >= 4) {
@@ -4078,10 +4239,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       return;
     }
 
+    // Browser AI shares the UI thread. Use the lightweight legal-move scorer
+    // there and yield between pieces to keep rendering and input responsive.
     final List<AiCandidate> candidates = <AiCandidate>[];
     for (final MapEntry<String, ChessPiece> entry in _pieces.entries) {
       if (entry.value.white != aiPlaysWhite) {
         continue;
+      }
+      if (ZokoPreview.enabled) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+        if (!mounted || requestEpoch != _aiMoveEpoch || !_aiThinking) return;
       }
       for (final String target in _legalTargetsFor(entry.key)) {
         final ChessPiece? captured = _pieces[target];
@@ -4100,11 +4267,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           target,
           captureScore * 10 + centerBonus + _random.nextDouble(),
         );
-        final double safeScore = scoreOfflineAiCandidate(
-          candidate,
-          _pieces,
-          aiPlaysWhite: aiPlaysWhite,
-        );
+        final double safeScore = ZokoPreview.enabled
+            ? rankBrowserAiCandidate(entry.key, target, _pieces,
+                aiPlaysWhite: aiPlaysWhite)
+            : scoreOfflineAiCandidate(candidate, _pieces,
+                aiPlaysWhite: aiPlaysWhite);
         final Map<String, ChessPiece> after = ChessRules.applyMove(
           entry.key,
           target,
@@ -4145,8 +4312,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     candidates.sort(
       (AiCandidate a, AiCandidate b) => b.score.compareTo(a.score),
     );
-    final int selectionLevel =
-        widget.useRemoteEngine && level >= 4 && engineMove == null ? 10 : level;
+    final int selectionLevel = !ZokoPreview.enabled &&
+            widget.useRemoteEngine && level >= 4 && engineMove == null
+        ? 10 : level;
     final AiCandidate move = chooseAiCandidateForLevel(
       candidates,
       selectionLevel,
@@ -4593,6 +4761,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     if (!confirmed && !accountChanged) await _persistComputerDraft(force: true);
     if (!mounted || _draftConflict) return;
     _draftId = DateTime.now().microsecondsSinceEpoch.toString();
+    _positionRetryUnlocked = false;
     _lastDraftFingerprint = null;
     if (_gameMode == GameMode.online && _onlineMatch != null) {
       unawaited(_refreshOnlineMatch(forceBoardReplay: true));
@@ -4795,6 +4964,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   Widget _buildCompletedGameActions() {
     String text(String source) => postGameText(source, _coachLanguageCode);
     final title = _resultDisplayTitle();
+    final highlight = postGameHighlight(_moveReviews);
     final localizedTitle = title == 'ChessVerseAI wins'
         ? text('Opponent wins')
         : localizeLiveCoach(text(title), _coachLanguageCode);
@@ -4817,6 +4987,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                   fontWeight: FontWeight.w700,
                 ),
               ),
+              if (highlight != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 5),
+                  child: Text(
+                    '${text('Key moment')}: ${highlight.playedMove} → ${highlight.bestMove}. ${highlight.explanation}',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Color(0xFFBEE7E4),
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
               const SizedBox(height: 4),
               IntrinsicHeight(
                 child: Row(
@@ -4946,6 +5130,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     }
     _resultSaved = true;
     if (!widget.spectatorMode &&
+        (_gameMode == GameMode.computer || _gameMode == GameMode.online)) {
+      final id = _onlineMatch?.id ?? '${_gameMode.name}:$_draftId';
+      unawaited(PostMatchAdService.instance.mayShowAfterGame(id));
+    }
+    if (!widget.spectatorMode &&
         _gameMode == GameMode.puzzle &&
         _gameResultTitle == 'Puzzle complete') {
       final attempt = 'puzzle:$_draftId';
@@ -4994,6 +5183,14 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     // Puzzle Academy is disposable practice. Keep completion/progress rewards,
     // but never add puzzle attempts to My Saved Games or cloud analysis.
     if (_gameMode == GameMode.puzzle) return;
+    if (_gameMode == GameMode.computer) {
+      final outcome = playerOutcomeForResult(
+        _gameResultTitle!,
+        humanPlaysWhite: _humanPlaysWhite,
+        tracksPlayer: true,
+      );
+      unawaited(AdaptiveAiLevel.record(_aiLevel.round(), outcome));
+    }
     final DateTime archivedAt = DateTime.now();
     final added = LocalGameArchive.addGame(
       SavedGameRecord(
@@ -5310,15 +5507,35 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   Future<void> _openReviewedPositionRetry(AiMoveInsight insight) async {
     final String? fen = insight.fenBefore;
     final String? bestMove = insight.bestMove;
-    if (fen == null || fen.isEmpty || bestMove == null || bestMove.length < 4) {
+    if (_positionRetryOpening ||
+        fen == null ||
+        fen.isEmpty ||
+        bestMove == null ||
+        bestMove.length < 4) {
       return;
     }
-    final language = await AppLanguageController.effectiveCode();
-    if (!mounted) return;
-    final List<String> fenParts = fen.split(RegExp(r'\s+'));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _positionRetryOpening = true;
+    try {
+      final ads = RewardedCoinService.hints;
+      if (!_positionRetryUnlocked && ads.supported) {
+        final unlocked = await showDialog<bool>(
+          context: context,
+          builder: (_) => PositionRetryRewardDialog(
+            showVideo: (canShow) => ads.show(
+              playerId: '',
+              token: _authToken ?? '',
+              analyticsContext: 'position_retry',
+              canShow: canShow,
+            ),
+          ),
+        );
+        if (!mounted || unlocked != true) return;
+        _positionRetryUnlocked = true;
+      }
+      final language = await AppLanguageController.effectiveCode();
       if (!mounted) return;
-      showDialog<void>(
+      final fenParts = fen.split(RegExp(r'\s+'));
+      await showDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (BuildContext context) => ReviewedPositionRetryDialog(
@@ -5331,7 +5548,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           languageCode: language,
         ),
       );
-    });
+    } finally {
+      _positionRetryOpening = false;
+    }
   }
 
   void _generateMistakePuzzles() {
@@ -5883,6 +6102,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           ? 'Live spectator • ${match.activeColor} to move. Tap Analyze for AI insight.'
           : _onlineStatusText(match);
       if (newMatch) {
+        _stopLiveVoice(newGame: true);
         _resultCelebrationTimer?.cancel();
         _gameResultTitle = null;
         _gameResultDetail = null;
@@ -6059,7 +6279,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           previous.rematchMatchId != match.rematchMatchId ||
           previous.rematchRequestedByYou != match.rematchRequestedByYou;
       final bool opponentWaitChanged =
-          previous.awaitingTournamentPlayers != match.awaitingTournamentPlayers ||
+          previous.awaitingTournamentPlayers !=
+              match.awaitingTournamentPlayers ||
           previous.opponentDisconnected != match.opponentDisconnected ||
           (match.opponentDisconnected &&
               (previous.disconnectSecondsRemaining !=
@@ -6217,6 +6438,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       _lastFromSquare = null;
       _lastToSquare = null;
       _lastCaptureSquare = null;
+      _stopLiveVoice(newGame: true);
       _gameResultTitle = null;
       _gameResultDetail = null;
       _resultVisible = false;
@@ -6278,6 +6500,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         });
       }
       if (decoded['type'] == 'quick_chat') {
+        if (ZokoPreview.enabled) return;
         final String value = decoded['value'] as String? ?? '';
         if (value.isEmpty || !mounted) return;
         _quickChatTimer?.cancel();
@@ -6682,6 +6905,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   }
 
   void _presentCompletedGame() {
+    final won =
+        _gameResultTitle == 'You win' ||
+        (_gameMode == GameMode.computer &&
+            _gameResultTitle ==
+                (_humanPlaysWhite ? 'White wins' : 'Black wins'));
+    if (won && !_winVoicePresented && !widget.spectatorMode) {
+      _winVoicePresented = true;
+      if (_liveVoice.enabled) unawaited(_speakVictory());
+    }
     _resultCelebrationTimer?.cancel();
     _resultVisible = false;
     // This timer only ends the decoration. A result dialog is always opt-in.
@@ -6689,6 +6921,39 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       setState(() {});
     });
+  }
+
+  Future<void> _speakVictory() async {
+    _stopLiveVoice();
+    final epoch = _voiceToggleEpoch;
+    final language = AppLanguageController.resolveCode(_coachLanguageCode);
+    bool current() =>
+        mounted &&
+        _liveVoice.enabled &&
+        epoch == _voiceToggleEpoch &&
+        _gameResultTitle != null &&
+        language == AppLanguageController.resolveCode(_coachLanguageCode) &&
+        (ModalRoute.of(context)?.isCurrent ?? false);
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    if (!current()) {
+      if (kDebugMode) {
+        debugPrint(
+          'Victory voice cancelled before playback: '
+          'mounted=$mounted enabled=${_liveVoice.enabled} '
+          'epochMatch=${epoch == _voiceToggleEpoch} '
+          'routeCurrent=${mounted && (ModalRoute.of(context)?.isCurrent ?? false)}',
+        );
+      }
+      return;
+    }
+    final played = await _playLiveVoice(
+      '',
+      language,
+      current,
+      localisedAdvice: liveCoachVictory(language),
+      tone: 'encouraging',
+    );
+    if (kDebugMode) debugPrint('Victory voice playback started=$played');
   }
 
   String _coachMoveExplanation({

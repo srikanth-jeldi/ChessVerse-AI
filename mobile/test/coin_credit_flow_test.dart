@@ -49,7 +49,10 @@ class Video extends RewardedCoinService {
   Future<RewardedCoinOutcome> show({
     required String playerId,
     required String token,
+    String? analyticsContext,
+    bool Function()? canShow,
   }) async {
+    if (canShow?.call() == false) return RewardedCoinOutcome.unavailable;
     shows++;
     return outcome;
   }

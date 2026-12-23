@@ -1,5 +1,6 @@
 import 'package:chessverse_ai/core/diagnostics/app_diagnostics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 
 void main() {
   test(
@@ -40,6 +41,24 @@ void main() {
     );
     expect(
       AppDiagnostics.isExpectedTransient(StateError('invalid board state')),
+      isFalse,
+    );
+  });
+
+  test('optional Android audio failures are recoverable', () {
+    expect(
+      AppDiagnostics.isExpectedTransient(
+        PlatformException(
+          code: 'AndroidAudioError',
+          message: 'MEDIA_ERROR_UNKNOWN {what:-38}',
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      AppDiagnostics.isExpectedTransient(
+        PlatformException(code: 'unexpected_platform_failure'),
+      ),
       isFalse,
     );
   });

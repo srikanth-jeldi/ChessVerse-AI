@@ -196,7 +196,8 @@ class EconomyControllerTest {
 
     @Test
     void purchaseIsPermanentButOnlyExplicitEquipChangesTheLoadout() throws Exception {
-        String token = guest(UUID.randomUUID().toString());
+        String installation = UUID.randomUUID().toString();
+        String token = guest(installation);
         String authorization = "Bearer " + token;
         UUID playerId = UUID.fromString(json.readTree(mockMvc.perform(get("/api/auth/me")
                 .header("Authorization", authorization)).andReturn().getResponse()
@@ -214,6 +215,15 @@ class EconomyControllerTest {
         mockMvc.perform(put("/api/v1/shop/loadout/BOARD").header("Authorization", authorization)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"itemId\":\"" + item + "\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items[1].equipped").value(true));
+        // A restarted guest obtains a fresh session for the same installation.
+        String restarted = "Bearer " + guest(installation);
+        mockMvc.perform(get("/api/v1/shop").header("Authorization", restarted))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.wallet.coins").value(400))
+                .andExpect(jsonPath("$.items[?(@.id == '" + item + "')].owned").value(true))
+                .andExpect(jsonPath("$.items[?(@.id == '" + item + "')].equipped").value(true));
+        mockMvc.perform(post("/api/v1/shop/items/" + item + "/purchase").header("Authorization", restarted))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.wallet.coins").value(400));
     }
 
     @Test

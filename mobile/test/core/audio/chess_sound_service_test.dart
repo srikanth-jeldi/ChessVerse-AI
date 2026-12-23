@@ -8,6 +8,41 @@ import 'package:chessverse_ai/core/audio/chess_sound_service.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('delayed cues cannot recreate players after disposal or mute', () async {
+    final service = ChessSoundService.instance;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('xyz.luan/audioplayers');
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call.method);
+      return null;
+    });
+    try {
+      service.enabled = true;
+      final check = service.check();
+      final mate = service.checkmate();
+      await service.dispose();
+      await Future.wait([check, mate]);
+      expect(calls, isEmpty);
+      final mutedCheck = service.check();
+      final mutedMate = service.checkmate();
+      service.enabled = false;
+      service.enabled = true;
+      await Future.wait([mutedCheck, mutedMate]);
+      expect(calls, isEmpty);
+      expect(service.preparedEffectCount, 0);
+      final previousScreenCheck = service.check();
+      final previousScreenMate = service.checkmate();
+      service.cancelPendingEffects();
+      await Future.wait([previousScreenCheck, previousScreenMate]);
+      expect(calls, isEmpty);
+    } finally {
+      await service.dispose();
+      messenger.setMockMethodCallHandler(channel, null);
+    }
+  });
+
   test(
     'board effects reuse native source, coalesce requests and survive disposal',
     () async {

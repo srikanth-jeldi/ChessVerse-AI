@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/app_language.dart';
+import '../../../core/zoko_preview/zoko_preview.dart';
 import '../data/auth_api.dart';
 import '../data/auth_session_store.dart';
 import 'auth_screen.dart';
@@ -23,6 +24,7 @@ abstract final class GoogleChatGate {
   }
 
   static Future<StoredAuthSession?> ensure(BuildContext context) async {
+    if (ZokoPreview.enabled) return null;
     final StoredAuthSession? session = await const AuthSessionStore().read();
     if (!context.mounted) return null;
     if (session != null && !session.isExpired && !session.isGuest) {

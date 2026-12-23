@@ -380,12 +380,15 @@ interface FirebaseCrashlyticsHostApi {
     ) {
       val separatedMessageChannelSuffix =
           if (messageChannelSuffix.isNotEmpty()) ".$messageChannelSuffix" else ""
+      // Local patch: decode telemetry messages and dispatch their handlers off Android's UI thread.
+      val backgroundQueue = if (api == null) null else binaryMessenger.makeBackgroundTaskQueue()
       run {
         val channel =
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.checkForUnsentReports$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { _, reply ->
             api.checkForUnsentReports { result: Result<Boolean> ->
@@ -428,7 +431,8 @@ interface FirebaseCrashlyticsHostApi {
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.deleteUnsentReports$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { _, reply ->
             api.deleteUnsentReports { result: Result<Unit> ->
@@ -449,7 +453,8 @@ interface FirebaseCrashlyticsHostApi {
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.didCrashOnPreviousExecution$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { _, reply ->
             api.didCrashOnPreviousExecution { result: Result<Boolean> ->
@@ -471,7 +476,8 @@ interface FirebaseCrashlyticsHostApi {
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.recordError$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
@@ -494,7 +500,8 @@ interface FirebaseCrashlyticsHostApi {
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.log$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
@@ -517,7 +524,8 @@ interface FirebaseCrashlyticsHostApi {
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.sendUnsentReports$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { _, reply ->
             api.sendUnsentReports { result: Result<Unit> ->
@@ -538,7 +546,8 @@ interface FirebaseCrashlyticsHostApi {
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.setCrashlyticsCollectionEnabled$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
@@ -562,7 +571,8 @@ interface FirebaseCrashlyticsHostApi {
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.setUserIdentifier$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>
@@ -585,7 +595,8 @@ interface FirebaseCrashlyticsHostApi {
             BasicMessageChannel<Any?>(
                 binaryMessenger,
                 "dev.flutter.pigeon.firebase_crashlytics_platform_interface.FirebaseCrashlyticsHostApi.setCustomKey$separatedMessageChannelSuffix",
-                codec)
+                codec,
+                backgroundQueue)
         if (api != null) {
           channel.setMessageHandler { message, reply ->
             val args = message as List<Any?>

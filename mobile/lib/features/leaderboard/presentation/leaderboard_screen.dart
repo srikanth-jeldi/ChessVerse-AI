@@ -42,38 +42,42 @@ class LeaderboardScreen extends StatefulWidget {
   State<LeaderboardScreen> createState() => _LeaderboardScreenState();
 }
 
+typedef _LeaderboardResult = ({LeaderboardDto? board, String? error});
+
 class _LeaderboardScreenState extends State<LeaderboardScreen> {
   static const LeaderboardApi _api = LeaderboardApi();
   String _scope = 'global';
   bool _ratingMode = false;
-  late Future<LeaderboardDto> _leaderboard = _load();
+  late Future<_LeaderboardResult> _leaderboard = _load(_scope);
   bool _naturalUserRowVisible = false;
 
-  Future<LeaderboardDto> _load() async {
-    final StoredAuthSession? session = await const AuthSessionStore().read();
-    if (session == null) {
-      return _previewLeaderboard();
-    }
-    final String country = LocalGameArchive.profileCountry;
+  Future<_LeaderboardResult> _load(String scope) async {
     try {
+      final session = await const AuthSessionStore().read();
+      if (session == null) {
+        return (board: _previewLeaderboard(scope), error: null);
+      }
+      final String country = LocalGameArchive.profileCountry;
       if (country.isNotEmpty && country != 'Unknown') {
         await _api.syncCountry(session.token, country);
       }
-      return await _api.load(
+      final board = await _api.load(
         session.token,
-        scope: _scope,
-        country: _scope == 'country' ? country : null,
+        scope: scope,
+        country: scope == 'country' ? country : null,
       );
-    } on LeaderboardException {
-      rethrow;
+      return (board: board, error: null);
+    } on LeaderboardException catch (error) {
+      return (board: null, error: error.message);
     } catch (_) {
-      throw const LeaderboardException(
-        'Rankings are temporarily unavailable. Pull to retry.',
+      return (
+        board: null,
+        error: 'Rankings are temporarily unavailable. Pull to retry.',
       );
     }
   }
 
-  LeaderboardDto _previewLeaderboard() {
+  LeaderboardDto _previewLeaderboard(String scope) {
     const List<(String, String, int, int, int, int)> sample =
         <(String, String, int, int, int, int)>[
           ('MagnusCarlsen', 'Norway', 2405, 13, 10, 2),
@@ -102,8 +106,8 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         ),
     ];
     return LeaderboardDto(
-      scope: _scope,
-      country: _scope == 'country' ? 'India' : null,
+      scope: scope,
+      country: scope == 'country' ? 'India' : null,
       you: const PlayerRatingDto(
         playerId: 'preview-4',
         displayName: 'hello buddy',
@@ -130,7 +134,7 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     if (_scope == scope) return;
     setState(() {
       _scope = scope;
-      _leaderboard = _load();
+      _leaderboard = _load(scope);
     });
   }
 
@@ -196,22 +200,24 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
         ],
         backgroundColor: const Color(0xE6071827),
       ),
-      body: FutureBuilder<LeaderboardDto>(
+      body: FutureBuilder<_LeaderboardResult>(
         future: _leaderboard,
-        builder: (BuildContext context, AsyncSnapshot<LeaderboardDto> snap) {
+        builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting) {
             return const SkeletonPage(rows: 6);
           }
-          if (snap.hasError || snap.data == null) {
-            final Object error = snap.error ?? 'Unable to load rankings.';
+          final board = snap.data?.board;
+          if (board == null) {
             return _ErrorState(
-              message: error is LeaderboardException
-                  ? error.message
-                  : 'Unable to load rankings.',
-              onRetry: () => setState(() => _leaderboard = _load()),
+              message: snap.data?.error ?? 'Unable to load rankings.',
+              onRetry: () {
+                final next = _load(_scope);
+                setState(() {
+                  _leaderboard = next;
+                });
+              },
             );
           }
-          final LeaderboardDto board = snap.data!;
           final LeaderboardEntryDto currentEntry = LeaderboardEntryDto.current(
             board.you,
             scope: _scope,
@@ -249,8 +255,10 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                 },
                 child: RefreshIndicator(
                   onRefresh: () async {
-                    final Future<LeaderboardDto> next = _load();
-                    setState(() => _leaderboard = next);
+                    final next = _load(_scope);
+                    setState(() {
+                      _leaderboard = next;
+                    });
                     await next;
                   },
                   child: ListView(

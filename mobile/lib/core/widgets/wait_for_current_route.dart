@@ -5,7 +5,8 @@ Future<bool> waitForCurrentRoute(
   BuildContext context, {
   required bool Function() isValid,
 }) async {
-  while (context.mounted && isValid()) {
+  while (isValid()) {
+    if (!context.mounted) return false;
     if (ModalRoute.of(context)?.isCurrent ?? false) return true;
     await Future<void>.delayed(const Duration(milliseconds: 500));
   }

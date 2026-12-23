@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:chessverse_ai/core/app_ui_localizations.dart';
+import 'package:chessverse_ai/features/online/data/online_match_api.dart';
 import 'package:chessverse_ai/features/social/data/community_api.dart';
 import 'package:chessverse_ai/features/social/presentation/tournament_detail_screen.dart';
 import 'package:flutter/material.dart';
@@ -152,6 +153,7 @@ void main() {
             id: 'hyd',
             token: 'test',
             api: _TournamentApi(detail),
+            onlineApi: const _TournamentMatchApi(),
             onOpenMatch: (_) async {
               opens++;
               await routeClosed.future;
@@ -179,6 +181,34 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('View result opens the finished walkover without a board', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TournamentDetailScreen(
+          id: 'hyd',
+          token: 'test',
+          api: _TournamentApi(detail),
+          onlineApi: const _TournamentMatchApi(),
+          onOpenMatch: (_) async => fail('A finished match cannot enter play'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('View result'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View result'));
+    await tester.pumpAndSettle();
+    expect(find.text('Match result'), findsOneWidget);
+    expect(
+      find.text('Kenji did not join or return in time. Arjun won by walkover.'),
+      findsOneWidget,
+    );
+    expect(find.text('No moves were played.'), findsOneWidget);
+    expect(find.byType(Slider), findsNothing);
+  });
 
   testWidgets('entry and resume cards fit all 34 languages with large text', (
     tester,
@@ -291,4 +321,20 @@ class _TournamentApi extends CommunityApi {
   @override
   Future<TournamentDetailDto> tournamentDetail(String token, String id) async =>
       detail;
+}
+
+class _TournamentMatchApi extends OnlineMatchApi {
+  const _TournamentMatchApi();
+
+  @override
+  Future<OnlineMatchDto> getMatch(String token, String matchId) async =>
+      OnlineMatchDto.fromJson(<String, dynamic>{
+        'id': matchId,
+        'status': matchId == 'match-1' ? 'FINISHED' : 'ACTIVE',
+        'result': matchId == 'match-1' ? '1-0' : null,
+        'resultReason': matchId == 'match-1' ? 'OPPONENT_LEFT' : null,
+        'tournamentName': 'Hyderabad Royal Cup',
+        'whitePlayerName': 'Arjun',
+        'blackPlayerName': 'Kenji',
+      });
 }

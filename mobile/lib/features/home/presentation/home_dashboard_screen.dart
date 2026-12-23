@@ -15,6 +15,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/desktop_app_sidebar.dart';
 import '../../../core/widgets/coin_balance_badge.dart';
 import '../../../core/widgets/chessverse_glow_frame.dart';
+import '../../../core/zoko_preview/zoko_preview.dart';
 import '../../auth/data/auth_session_store.dart';
 import '../../leaderboard/data/leaderboard_api.dart';
 import '../../analysis/domain/player_learning_profile.dart';
@@ -235,268 +236,279 @@ class _MobileHomeState extends State<_MobileHome> {
 
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final pinHeader =
+        ZokoPreview.enabled && size.height >= 620 && size.height > size.width;
+    final header = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        HomePlayerHeader(
+          playerName: widget.playerName,
+          profilePhotoUrl: widget.profilePhotoUrl,
+          coinBalance: widget.coinBalance,
+          onProfile: widget.onProfile,
+          onSettings: widget.onSettings,
+          onNotifications: widget.onNotifications,
+          onCoins: widget.onCoins,
+        ),
+        const SizedBox(height: 8),
+        const _BrandHero(compact: true),
+      ],
+    );
+    final content = Column(
+      children: <Widget>[
+        if (!pinHeader) header,
+        const SizedBox(height: 10),
+        ValueListenableBuilder<int>(
+          valueListenable: LocalGameArchive.activityRevision,
+          builder: (_, _, _) => _ProgressPulse(
+            games: widget.activityGames,
+            onPractice: widget.onDailyChallenge,
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (widget.practiceWinners.isNotEmpty)
+          _PracticeWinnerBanner(widget.practiceWinners, widget.onTournaments),
+        _HomeHeroCarousel(
+          controller: _heroController,
+          selectedIndex: _heroIndex,
+          onPageChanged: (int value) => setState(() => _heroIndex = value),
+          slides: <_HomeHeroData>[
+            _HomeHeroData(
+              title: uiText(context, 'Play vs AI'),
+              subtitle: uiText(
+                context,
+                'Start instantly at your perfect level',
+              ),
+              icon: Icons.psychology_rounded,
+              buttonLabel: 'Play Now',
+              asset: 'assets/backgrounds/home-computer-hero-v1.webp',
+              onTap: widget.onPlayVsAi,
+            ),
+            _HomeHeroData(
+              title: uiText(context, 'Play Online'),
+              subtitle: uiText(
+                context,
+                'Find a live opponent from around the world',
+              ),
+              icon: Icons.public_rounded,
+              buttonLabel: 'Play Now',
+              asset: 'assets/backgrounds/home-online-hero-v1.webp',
+              statusLabel: _onlineStatus(widget.onlinePlayerCount),
+              onTap: widget.onOnlineGame,
+            ),
+            _HomeHeroData(
+              title: uiText(context, 'Daily Puzzle'),
+              subtitle: uiText(
+                context,
+                'Solve the Daily Puzzle to earn 10–40 coins.',
+              ),
+              icon: Icons.extension_rounded,
+              buttonLabel: 'Play Daily Challenge',
+              asset: 'assets/backgrounds/home-puzzles-hero-v1.webp',
+              onTap: widget.onDailyChallenge,
+            ),
+            _HomeHeroData(
+              title: uiText(context, 'Learn with AI Coach'),
+              subtitle: uiText(
+                context,
+                'Improve step by step with guided lessons',
+              ),
+              icon: Icons.school_rounded,
+              buttonLabel: 'Continue Learning',
+              asset: 'assets/backgrounds/onboarding-ai-coach-wide-v2.webp',
+              onTap: widget.onLearnChess,
+            ),
+            _tournamentHero(
+              context,
+              widget.nextTournament,
+              widget.onTournaments,
+            ),
+            _HomeHeroData(
+              title: uiText(context, 'Play with Friends'),
+              subtitle: uiText(
+                context,
+                'Create a private room or join with a code',
+              ),
+              icon: Icons.groups_rounded,
+              buttonLabel: 'Open Rooms',
+              asset: 'assets/backgrounds/home-friends-hero-v1.webp',
+              onTap: widget.onFriendsGame,
+            ),
+            _HomeHeroData(
+              title: uiText(context, 'Chess Puzzles'),
+              subtitle: uiText(context, 'Train with 150 tactical challenges'),
+              icon: Icons.extension_rounded,
+              buttonLabel: 'Solve Now',
+              asset: 'assets/backgrounds/home-puzzles-hero-v1.webp',
+              onTap: widget.onPuzzles,
+            ),
+            _HomeHeroData(
+              title: uiText(context, 'Rankings'),
+              subtitle: uiText(context, 'Track your ELO and global position'),
+              icon: Icons.leaderboard_rounded,
+              buttonLabel: 'View Rankings',
+              asset: 'assets/backgrounds/home-rankings-hero-v1.webp',
+              onTap: widget.onRankings,
+            ),
+            _HomeHeroData(
+              title: uiText(context, 'Settings'),
+              subtitle: uiText(
+                context,
+                'Personalize your board and game experience',
+              ),
+              icon: Icons.tune_rounded,
+              buttonLabel: 'Open Settings',
+              asset: 'assets/backgrounds/home-settings-hero-v1.webp',
+              onTap: widget.onSettings,
+            ),
+          ],
+          height: 260,
+        ),
+        const SizedBox(height: 12),
+        _AiPersonaStrip(onChallenge: widget.onAiPersonaSelected ?? (_) {}),
+        const SizedBox(height: 12),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _ActionCard(
+                keyName: 'import-game',
+                icon: Icons.upload_file_rounded,
+                title: uiText(context, 'Import Game'),
+                subtitle: uiText(context, 'Chess.com / Lichess PGN or FEN'),
+                color: const Color(0xFF174A61),
+                asset: 'assets/backgrounds/home-analysis-hero-v1.webp',
+                onTap: widget.onImportGame,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _ActionCard(
+                keyName: 'pass-and-play',
+                icon: Icons.people_alt_rounded,
+                title: uiText(context, 'Pass & Play'),
+                subtitle: uiText(context, 'Two players • works offline'),
+                color: const Color(0xFF5A4022),
+                asset: 'assets/backgrounds/home-friends-hero-v1.webp',
+                onTap: widget.onLocalGame,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        GridView.count(
+          key: const ValueKey('home-shortcuts-grid'),
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: 3,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          mainAxisExtent: 60 + MediaQuery.textScalerOf(context).scale(40),
+          children: <Widget>[
+            _MiniCard(
+              keyName: 'chess-puzzles',
+              icon: Icons.extension_rounded,
+              label: uiText(context, 'Puzzles'),
+              color: AppColors.accentGold,
+              asset: 'assets/backgrounds/home-puzzles-hero-v1.webp',
+              onTap: widget.onPuzzles,
+            ),
+            _MiniCard(
+              keyName: 'rankings',
+              icon: Icons.leaderboard_rounded,
+              label: uiText(context, 'Rankings'),
+              color: const Color(0xFFF3B84F),
+              asset: 'assets/backgrounds/home-rankings-hero-v1.webp',
+              onTap: widget.onRankings,
+            ),
+            _MiniCard(
+              keyName: 'community',
+              icon: Icons.groups_2_rounded,
+              label: uiText(context, 'Community'),
+              color: const Color(0xFF55E1CF),
+              asset: 'assets/backgrounds/home-friends-hero-v1.webp',
+              onTap: widget.onCommunity,
+            ),
+            _MiniCard(
+              keyName: 'analysis',
+              icon: Icons.trending_up_rounded,
+              label: uiText(context, 'Analysis'),
+              color: const Color(0xFF3DA2FF),
+              asset: 'assets/backgrounds/home-analysis-hero-v1.webp',
+              onTap: widget.onAnalysis,
+            ),
+            _MiniCard(
+              keyName: 'learn',
+              icon: Icons.school_rounded,
+              label: uiText(context, 'Learn'),
+              color: const Color(0xFFA879F5),
+              asset: 'assets/backgrounds/home-learn-hero-v1.webp',
+              onTap: widget.onLearnChess,
+            ),
+            _MiniCard(
+              keyName: 'my-games',
+              icon: Icons.history_rounded,
+              label: uiText(context, 'My Games'),
+              color: const Color(0xFF55E1CF),
+              asset: 'assets/backgrounds/home-analysis-hero-v1.webp',
+              onTap: widget.onSavedGames,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        if (widget.onRoutinePuzzle != null)
+          DailyRoutineCard(onPuzzle: widget.onRoutinePuzzle!),
+        const MistakeBankEntryCard(),
+        const SizedBox(height: 12),
+        ValueListenableBuilder<int>(
+          valueListenable: LocalGameArchive.activityRevision,
+          builder: (_, _, _) => _PersonalTrainingCard(
+            onTrain: widget.onPuzzles,
+            games: widget.activityGames,
+          ),
+        ),
+      ],
+    );
+    final body = Padding(
+      padding: EdgeInsets.fromLTRB(14, pinHeader ? 0 : 14, 14, 18),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: content,
+        ),
+      ),
+    );
     return Column(
       children: <Widget>[
         Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 520),
-                child: Column(
-                  children: <Widget>[
-                    HomePlayerHeader(
-                      playerName: widget.playerName,
-                      profilePhotoUrl: widget.profilePhotoUrl,
-                      coinBalance: widget.coinBalance,
-                      onProfile: widget.onProfile,
-                      onSettings: widget.onSettings,
-                      onNotifications: widget.onNotifications,
-                      onCoins: widget.onCoins,
-                    ),
-                    const SizedBox(height: 8),
-                    const _BrandHero(compact: true),
-                    const SizedBox(height: 10),
-                    ValueListenableBuilder<int>(
-                      valueListenable: LocalGameArchive.activityRevision,
-                      builder: (_, _, _) => _ProgressPulse(
-                        games: widget.activityGames,
-                        onPractice: widget.onDailyChallenge,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (widget.practiceWinners.isNotEmpty)
-                      _PracticeWinnerBanner(
-                        widget.practiceWinners,
-                        widget.onTournaments,
-                      ),
-                    _HomeHeroCarousel(
-                      controller: _heroController,
-                      selectedIndex: _heroIndex,
-                      onPageChanged: (int value) =>
-                          setState(() => _heroIndex = value),
-                      slides: <_HomeHeroData>[
-                        _HomeHeroData(
-                          title: uiText(context, 'Play vs AI'),
-                          subtitle: uiText(
-                            context,
-                            'Start instantly at your perfect level',
+          child: pinHeader
+              ? CustomScrollView(
+                  slivers: <Widget>[
+                    PinnedHeaderSliver(
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [AppColors.surface, AppColors.background],
                           ),
-                          icon: Icons.psychology_rounded,
-                          buttonLabel: 'Play Now',
-                          asset:
-                              'assets/backgrounds/home-computer-hero-v1.webp',
-                          onTap: widget.onPlayVsAi,
                         ),
-                        _HomeHeroData(
-                          title: uiText(context, 'Play Online'),
-                          subtitle: uiText(
-                            context,
-                            'Find a live opponent from around the world',
+                        child: Padding(
+                          key: const ValueKey<String>(
+                            'pinned-preview-home-header',
                           ),
-                          icon: Icons.public_rounded,
-                          buttonLabel: 'Play Now',
-                          asset: 'assets/backgrounds/home-online-hero-v1.webp',
-                          statusLabel: _onlineStatus(widget.onlinePlayerCount),
-                          onTap: widget.onOnlineGame,
-                        ),
-                        _HomeHeroData(
-                          title: uiText(context, 'Daily Puzzle'),
-                          subtitle: uiText(
-                            context,
-                            'Solve the Daily Puzzle to earn 10–40 coins.',
-                          ),
-                          icon: Icons.extension_rounded,
-                          buttonLabel: 'Play Daily Challenge',
-                          asset: 'assets/backgrounds/home-puzzles-hero-v1.webp',
-                          onTap: widget.onDailyChallenge,
-                        ),
-                        _HomeHeroData(
-                          title: uiText(context, 'Learn with AI Coach'),
-                          subtitle: uiText(
-                            context,
-                            'Improve step by step with guided lessons',
-                          ),
-                          icon: Icons.school_rounded,
-                          buttonLabel: 'Continue Learning',
-                          asset: 'assets/backgrounds/onboarding-ai-coach-wide-v2.webp',
-                          onTap: widget.onLearnChess,
-                        ),
-                        _tournamentHero(
-                          context,
-                          widget.nextTournament,
-                          widget.onTournaments,
-                        ),
-                        _HomeHeroData(
-                          title: uiText(context, 'Play with Friends'),
-                          subtitle: uiText(
-                            context,
-                            'Create a private room or join with a code',
-                          ),
-                          icon: Icons.groups_rounded,
-                          buttonLabel: 'Open Rooms',
-                          asset: 'assets/backgrounds/home-friends-hero-v1.webp',
-                          onTap: widget.onFriendsGame,
-                        ),
-                        _HomeHeroData(
-                          title: uiText(context, 'Chess Puzzles'),
-                          subtitle: uiText(
-                            context,
-                            'Train with 150 tactical challenges',
-                          ),
-                          icon: Icons.extension_rounded,
-                          buttonLabel: 'Solve Now',
-                          asset: 'assets/backgrounds/home-puzzles-hero-v1.webp',
-                          onTap: widget.onPuzzles,
-                        ),
-                        _HomeHeroData(
-                          title: uiText(context, 'Rankings'),
-                          subtitle: uiText(
-                            context,
-                            'Track your ELO and global position',
-                          ),
-                          icon: Icons.leaderboard_rounded,
-                          buttonLabel: 'View Rankings',
-                          asset:
-                              'assets/backgrounds/home-rankings-hero-v1.webp',
-                          onTap: widget.onRankings,
-                        ),
-                        _HomeHeroData(
-                          title: uiText(context, 'Settings'),
-                          subtitle: uiText(
-                            context,
-                            'Personalize your board and game experience',
-                          ),
-                          icon: Icons.tune_rounded,
-                          buttonLabel: 'Open Settings',
-                          asset:
-                              'assets/backgrounds/home-settings-hero-v1.webp',
-                          onTap: widget.onSettings,
-                        ),
-                      ],
-                      height: 260,
-                    ),
-                    const SizedBox(height: 12),
-                    _AiPersonaStrip(
-                      onChallenge: widget.onAiPersonaSelected ?? (_) {},
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: _ActionCard(
-                            keyName: 'import-game',
-                            icon: Icons.upload_file_rounded,
-                            title: uiText(context, 'Import Game'),
-                            subtitle: uiText(
-                              context,
-                              'Chess.com / Lichess PGN or FEN',
+                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 520),
+                              child: header,
                             ),
-                            color: const Color(0xFF174A61),
-                            asset:
-                                'assets/backgrounds/home-analysis-hero-v1.webp',
-                            onTap: widget.onImportGame,
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _ActionCard(
-                            keyName: 'pass-and-play',
-                            icon: Icons.people_alt_rounded,
-                            title: uiText(context, 'Pass & Play'),
-                            subtitle: uiText(
-                              context,
-                              'Two players • works offline',
-                            ),
-                            color: const Color(0xFF5A4022),
-                            asset:
-                                'assets/backgrounds/home-friends-hero-v1.webp',
-                            onTap: widget.onLocalGame,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    GridView.count(
-                      key: const ValueKey('home-shortcuts-grid'),
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      crossAxisCount: 3,
-                      crossAxisSpacing: 8,
-                      mainAxisSpacing: 8,
-                      mainAxisExtent:
-                          60 + MediaQuery.textScalerOf(context).scale(40),
-                      children: <Widget>[
-                        _MiniCard(
-                          keyName: 'chess-puzzles',
-                          icon: Icons.extension_rounded,
-                          label: uiText(context, 'Puzzles'),
-                          color: AppColors.accentGold,
-                          asset: 'assets/backgrounds/home-puzzles-hero-v1.webp',
-                          onTap: widget.onPuzzles,
-                        ),
-                        _MiniCard(
-                          keyName: 'rankings',
-                          icon: Icons.leaderboard_rounded,
-                          label: uiText(context, 'Rankings'),
-                          color: const Color(0xFFF3B84F),
-                          asset:
-                              'assets/backgrounds/home-rankings-hero-v1.webp',
-                          onTap: widget.onRankings,
-                        ),
-                        _MiniCard(
-                          keyName: 'community',
-                          icon: Icons.groups_2_rounded,
-                          label: uiText(context, 'Community'),
-                          color: const Color(0xFF55E1CF),
-                          asset: 'assets/backgrounds/home-friends-hero-v1.webp',
-                          onTap: widget.onCommunity,
-                        ),
-                        _MiniCard(
-                          keyName: 'analysis',
-                          icon: Icons.trending_up_rounded,
-                          label: uiText(context, 'Analysis'),
-                          color: const Color(0xFF3DA2FF),
-                          asset:
-                              'assets/backgrounds/home-analysis-hero-v1.webp',
-                          onTap: widget.onAnalysis,
-                        ),
-                        _MiniCard(
-                          keyName: 'learn',
-                          icon: Icons.school_rounded,
-                          label: uiText(context, 'Learn'),
-                          color: const Color(0xFFA879F5),
-                          asset: 'assets/backgrounds/home-learn-hero-v1.webp',
-                          onTap: widget.onLearnChess,
-                        ),
-                        _MiniCard(
-                          keyName: 'my-games',
-                          icon: Icons.history_rounded,
-                          label: uiText(context, 'My Games'),
-                          color: const Color(0xFF55E1CF),
-                          asset:
-                              'assets/backgrounds/home-analysis-hero-v1.webp',
-                          onTap: widget.onSavedGames,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    if (widget.onRoutinePuzzle != null)
-                      DailyRoutineCard(onPuzzle: widget.onRoutinePuzzle!),
-                    const MistakeBankEntryCard(),
-                    const SizedBox(height: 12),
-                    ValueListenableBuilder<int>(
-                      valueListenable: LocalGameArchive.activityRevision,
-                      builder: (_, _, _) => _PersonalTrainingCard(
-                        onTrain: widget.onPuzzles,
-                        games: widget.activityGames,
                       ),
                     ),
+                    SliverToBoxAdapter(child: body),
                   ],
-                ),
-              ),
-            ),
-          ),
+                )
+              : SingleChildScrollView(child: body),
         ),
         if (widget.showPrimaryNavigation)
           _MobileNav(

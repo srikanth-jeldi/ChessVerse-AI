@@ -6,6 +6,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../../core/config/app_config.dart';
 import 'online_socket_connector.dart';
+import 'online_socket_uri.dart';
 
 class OnlineMoveDto {
   const OnlineMoveDto({required this.ply, required this.uci});
@@ -102,8 +103,10 @@ class OnlineMatchDto {
   bool get isActive => status == 'ACTIVE';
   int get plyCount => moves.length;
   bool get whiteToMove => activeColor == 'WHITE';
-  bool get awaitingTournamentPlayers => isTournamentMatch && isActive && turnStartedAt == null;
-  bool get isYourTurn => isActive && !awaitingTournamentPlayers && activeColor == yourColor;
+  bool get awaitingTournamentPlayers =>
+      isTournamentMatch && isActive && turnStartedAt == null;
+  bool get isYourTurn =>
+      isActive && !awaitingTournamentPlayers && activeColor == yourColor;
   String get scoreLabel => switch (result) {
     '1-0' => '1 - 0',
     '0-1' => '0 - 1',
@@ -344,12 +347,7 @@ class OnlineMatchApi {
     String matchId,
   ) async {
     final Uri api = Uri.parse(AppConfig.apiBaseUrl);
-    final Uri socketUri = api.replace(
-      scheme: api.scheme == 'https' ? 'wss' : 'ws',
-      path: '/ws/matches/$matchId',
-      query: null,
-      fragment: null,
-    );
+    final Uri socketUri = onlineMatchSocketUri(api, matchId);
     String? ticket;
     if (onlineSocketRequiresTicket) {
       final Object? decoded = await _requestJson(

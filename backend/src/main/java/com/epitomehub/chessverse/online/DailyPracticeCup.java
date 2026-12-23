@@ -34,9 +34,7 @@ class DailyPracticeCup {
         db.queryForObject("select day from practice_cup_day where day=? for update", LocalDate.class, today);
         List<UUID> existing = db.queryForList("""
                 select c.id from practice_cup c join practice_cup_seat s on s.cup_id=c.id
-                where c.day=? and s.player_id=? and exists (
-                  select 1 from practice_cup_game g where g.cup_id=c.id
-                    and s.seat in (g.white_seat,g.black_seat) and g.result='*')
+                where c.day=? and s.player_id=? and c.finished_at is null
                 order by c.starts_at desc, c.id
                 """, UUID.class, today, player.id());
         if (!existing.isEmpty()) return standings(existing.getFirst(), player.id());
@@ -57,29 +55,39 @@ class DailyPracticeCup {
                 "Amara","Leo","Kiran","Indigo","Niko","Isha","Sage"));
         Collections.shuffle(names);
         for (int i=0;i<6;i++) db.update("insert into practice_cup_seat values(?,?,?,?)",id,i,null,names.get(i));
-        for (Game game : schedule()) db.update("""
-                insert into practice_cup_game(cup_id,board_no,round_no,white_seat,black_seat)
-                values(?,?,?,?,?)
-                """,id,game.number(),game.round(),game.white(),game.black());
+        // The first two seats are paired together; the remaining four are
+        // randomly split between two opening players and two semi-final byes.
+        var byePool = new ArrayList<>(List.of(2,3,4,5));
+        Collections.shuffle(byePool);
+        int byeOne=byePool.get(0), byeTwo=byePool.get(1);
+        db.update("update practice_cup set bye_seat_1=?,bye_seat_2=? where id=?",byeOne,byeTwo,id);
+        var opening = new ArrayList<>(List.of(0,1));
+        for (int seat=2;seat<6;seat++) if (seat!=byeOne && seat!=byeTwo) opening.add(seat);
+        for (Game game : schedule(opening,byeOne,byeTwo)) db.update("""
+                insert into practice_cup_game(cup_id,board_no,round_no,white_seat,black_seat,result)
+                values(?,?,?,?,?,?)
+                """,id,game.number(),game.round(),game.white(),game.black(),game.result());
         claim(id,player);
         return snapshot(id,player.id());
     }
 
-    static List<Game> schedule() {
-        var seats = new ArrayList<>(List.of(0,1,2,3,4,5));
+    static List<Game> schedule(List<Integer> opening,int byeOne,int byeTwo) {
         var games = new ArrayList<Game>();
-        for (int round=1;round<=5;round++) {
-            for (int i=0;i<3;i++) {
-                int a=seats.get(i), b=seats.get(5-i);
-                games.add(new Game(games.size()+1,round,round%2==1?a:b,round%2==1?b:a,"",false,"*"));
-            }
-            seats.add(1,seats.removeLast());
-        }
+        games.add(new Game(1,1,opening.get(0),opening.get(1),"",false,"*"));
+        games.add(new Game(2,1,opening.get(3),opening.get(2),"",false,"*"));
+        // Explicit bye rows keep each player's bracket path visible without
+        // pretending a bye is a played game.
+        games.add(new Game(3,1,byeOne,byeOne,"",false,"BYE"));
+        games.add(new Game(4,1,byeTwo,byeTwo,"",false,"BYE"));
         return games;
     }
 
+    static List<Game> schedule() {
+        return schedule(List.of(0,1,2,3),4,5);
+    }
+
     private boolean claim(UUID id, AuthenticatedPlayer player) {
-        return db.update("""
+        boolean joined = db.update("""
                 update practice_cup_seat set player_id=?, name=? where cup_id=? and
                   exists(select 1 from practice_cup c where c.id=practice_cup_seat.cup_id and c.starts_at>?)
                   and seat=(
@@ -88,6 +96,13 @@ class DailyPracticeCup {
                     and g.started and s.seat in(g.white_seat,g.black_seat))
                   order by s.seat limit 1)
                 """,player.id(), player.displayName(), id,Timestamp.from(Instant.now()),id)==1;
+        if (joined && db.queryForObject(
+                "select count(*) from practice_cup_seat where cup_id=? and player_id is not null",
+                Integer.class,id)==6) {
+            // Start immediately when all six real players have joined.
+            db.update("update practice_cup set starts_at=CURRENT_TIMESTAMP where id=?",id);
+        }
+        return joined;
     }
 
     private void lock(UUID id) {
@@ -97,7 +112,9 @@ class DailyPracticeCup {
     Cup standings(UUID id, UUID player) {
         lock(id);
         Cup cup = snapshot(id, player);
-        if (advanceBotBoards(cup)) cup = snapshot(id, player);
+        advanceBotBoards(cup);
+        advanceKnockout(id);
+        cup = snapshot(id, player);
         recordFinish(cup);
         return cup;
     }
@@ -112,12 +129,9 @@ class DailyPracticeCup {
         var starts=db.queryForObject("select starts_at from practice_cup where id=?",Timestamp.class,id);
         long remaining=Math.max(0,(starts.getTime()-System.currentTimeMillis()+999)/1000);
         if (remaining>0) {
-            // Humans claim the lowest available seat. Reveal reserved bots from
-            // the opposite end so later arrivals keep the existing roster stable.
-            long visibleBots = Math.max(0, 60 - remaining) / 10;
-            var roster = seats.stream()
-                    .filter(s -> !s.isBot() || s.number() >= seats.size() - visibleBots)
-                    .toList();
+            // Keep reserved computer seats hidden during registration. If the
+            // lobby expires, reveal them together as one complete roster.
+            var roster=seats.stream().filter(s->!s.isBot()).toList();
             return new Cup(id,mine.number(),roster,List.of(),remaining);
         }
         return new Cup(id,mine.number(),seats,games,0);
@@ -139,6 +153,8 @@ class DailyPracticeCup {
         boolean whiteHuman=!cup.seats().get(game.white()).isBot();
         boolean blackHuman=!cup.seats().get(game.black()).isBot();
         String result=game.result();
+        if(game.result().equals("BYE"))
+            throw new OnlineMatchException(HttpStatus.CONFLICT,"You advance to the next round with a bye.");
         if(move!=null) {
             int turn=board.getSideToMove()==Side.WHITE?game.white():game.black();
             if(!result.equals("*") || !Objects.equals(ply,moves.size()) || turn!=cup.mySeat())
@@ -162,6 +178,7 @@ class DailyPracticeCup {
         }
         db.update("update practice_cup_game set started=true,moves=?,result=?,bot_reply_at=? where cup_id=? and board_no=?",
                 String.join(" ",moves),result,replyAt,id,number);
+        if (!result.equals("*")) advanceKnockout(id);
         List<String> legal=result.equals("*")?board.legalMoves().stream().map(Move::toString).toList():List.of();
         Cup updated=snapshot(id,player);
         recordFinish(updated);
@@ -188,10 +205,9 @@ class DailyPracticeCup {
     }
     private boolean advanceBotBoards(Cup cup) {
         if(cup.games().isEmpty()) return false;
-        if(cup.games().stream().anyMatch(g->g.result().equals("*") &&
-                (!cup.seats().get(g.white()).isBot() || !cup.seats().get(g.black()).isBot()))) return false;
         boolean advanced = false;
         for(Game g:cup.games()) if(g.result().equals("*")) {
+            if (!cup.seats().get(g.white()).isBot() || !cup.seats().get(g.black()).isBot()) continue;
             Board board=new Board();
             var moves=new ArrayList<String>();
             if (!g.moves().isBlank()) for (String move : g.moves().split(" ")) {
@@ -208,11 +224,62 @@ class DailyPracticeCup {
                     String.join(" ",moves),result(board),cup.id(),g.number());
             advanced = true;
         }
+        if (advanced) advanceKnockout(cup.id());
         return advanced;
     }
 
+    private void advanceKnockout(UUID id) {
+        Integer byeOne=db.queryForObject("select bye_seat_1 from practice_cup where id=?",Integer.class,id);
+        Integer byeTwo=db.queryForObject("select bye_seat_2 from practice_cup where id=?",Integer.class,id);
+        // Existing round-robin cups created before this format migration finish
+        // under their original rules.
+        if (byeOne==null || byeTwo==null) return;
+        List<Game> games=db.query("select board_no,round_no,white_seat,black_seat,moves,started,result from practice_cup_game where cup_id=? order by board_no",
+                (r,i)->new Game(r.getInt(1),r.getInt(2),r.getInt(3),r.getInt(4),r.getString(5),r.getBoolean(6),r.getString(7)),id);
+        if (games.isEmpty()) return;
+        int round=games.stream().mapToInt(Game::round).max().orElse(0);
+        List<Game> current=games.stream().filter(g->g.round()==round).toList();
+        if (current.stream().anyMatch(g->g.result().equals("*"))) return;
+        int nextNumber=games.stream().mapToInt(Game::number).max().orElse(0)+1;
+        List<Integer> winners=new ArrayList<>();
+        var pairings=new LinkedHashMap<String,List<Game>>();
+        for (Game game:current) {
+            if (game.result().equals("BYE")) continue;
+            String key=Math.min(game.white(),game.black())+":"+Math.max(game.white(),game.black());
+            pairings.computeIfAbsent(key,ignored->new ArrayList<>()).add(game);
+        }
+        for (List<Game> pairing:pairings.values()) {
+            pairing.sort(Comparator.comparingInt(Game::number));
+            Game latest=pairing.getLast();
+            if (latest.result().equals("1/2-1/2")) {
+                // A drawn knockout game gets an immediate sudden-death replay
+                // with colours reversed; advancement waits for a decisive result.
+                db.update("insert into practice_cup_game(cup_id,board_no,round_no,white_seat,black_seat) values(?,?,?,?,?)",
+                        id,nextNumber++,round,latest.black(),latest.white());
+                return;
+            }
+            winners.add(latest.result().equals("1-0")?latest.white():latest.black());
+        }
+        if (round>=3) return;
+        if (round==1) {
+            if (winners.size()!=2) return;
+            db.update("insert into practice_cup_game(cup_id,board_no,round_no,white_seat,black_seat) values(?,?,?,?,?)",
+                    id,nextNumber++,2,winners.get(0),byeOne);
+            db.update("insert into practice_cup_game(cup_id,board_no,round_no,white_seat,black_seat) values(?,?,?,?,?)",
+                    id,nextNumber,2,winners.get(1),byeTwo);
+        } else if (round==2) {
+            if (winners.size()!=2) return;
+            db.update("insert into practice_cup_game(cup_id,board_no,round_no,white_seat,black_seat) values(?,?,?,?,?)",
+                    id,nextNumber,3,winners.get(0),winners.get(1));
+        }
+    }
+
     private void recordFinish(Cup cup) {
-        if(cup.games().size()==15 && cup.games().stream().noneMatch(g->g.result().equals("*")))
+        Integer byeSeat=db.queryForObject("select bye_seat_1 from practice_cup where id=?",Integer.class,cup.id());
+        boolean completedKnockout=byeSeat!=null && cup.games().stream().anyMatch(g->g.round()==3)
+                && cup.games().stream().noneMatch(g->g.result().equals("*"));
+        boolean completedLegacy=cup.games().size()==15 && cup.games().stream().noneMatch(g->g.result().equals("*"));
+        if(completedKnockout || completedLegacy)
             db.update("update practice_cup set finished_at=CURRENT_TIMESTAMP where id=? and finished_at is null",cup.id());
     }
 

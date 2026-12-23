@@ -11,6 +11,10 @@ abstract final class AndroidRuntimeDiagnostics {
   static const _keys = {
     'android_render_mode',
     'android_api',
+    'android_process_bitness',
+    'android_hardware',
+    'android_board',
+    'android_device',
     'webview_provider',
     'webview_version',
   };

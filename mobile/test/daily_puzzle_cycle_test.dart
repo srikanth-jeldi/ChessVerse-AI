@@ -83,6 +83,43 @@ void main() {
     expect(dailyPuzzleStreakFromIds(ids, day.add(const Duration(days: 1))), 1);
     expect(dailyPuzzleStreakFromIds(ids, day.add(const Duration(days: 2))), 0);
   });
+  test('missing Thursday keeps weekly history and resets Friday reward', () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'chessverse_completed_daily_challenges':
+          '2026-11-17-v8-medium-001,2026-11-18-v8-medium-002',
+    });
+    await LocalGameArchive.init();
+    final DateTime thursday = DateTime.utc(2026, 11, 19, 23, 59);
+    final DateTime friday = DateTime.utc(2026, 11, 20);
+    expect(LocalGameArchive.dailyStreakAt(thursday), 2);
+    expect(LocalGameArchive.dailyStreakAt(friday), 0);
+    expect(dailyPuzzleRewardCoins(LocalGameArchive.dailyStreakAt(friday) + 1), 10);
+    expect(LocalGameArchive.completedDailyChallengeDaysThisWeek(friday), {
+      DateTime.utc(2026, 11, 17),
+      DateTime.utc(2026, 11, 18),
+    });
+  });
+
+  test('the first solve after a gap starts a new reward cycle', () {
+    final ids = <String>[
+      '2026-11-16-v8-medium-001',
+      '2026-11-17-v8-medium-002',
+      '2026-11-18-v8-medium-003',
+    ];
+    final friday = DateTime.utc(2026, 11, 20);
+    final saturday = DateTime.utc(2026, 11, 21);
+    final coinsBefore = dailyPuzzleActivityCoins(ids, friday);
+
+    ids.add('2026-11-20-v8-medium-004');
+    expect(dailyPuzzleStreakFromIds(ids, friday), 1);
+    expect(dailyPuzzleActivityCoins(ids, friday) - coinsBefore, 10);
+
+    ids.add('2026-11-21-v8-medium-005');
+    expect(dailyPuzzleStreakFromIds(ids, saturday), 2);
+    expect(dailyPuzzleActivityCoins(ids, saturday) - coinsBefore, 25);
+    expect(dailyPuzzleBestStreakFromIds(ids, saturday), 3);
+  });
+
   test('a legacy completion without an opening time gets a 24-hour window', () async {
     FlutterSecureStorage.setMockInitialValues({
       'chessverse_last_daily_completion_utc': '2026-10-28T23:59:00Z',
@@ -96,8 +133,17 @@ void main() {
     );
     expect(
       LocalGameArchive.isDailyChallengeLockedAt(DateTime.utc(2026, 10, 29)),
+      true,
+    );
+    expect(
+      LocalGameArchive.dailyChallengeRemainingAt(DateTime.utc(2026, 10, 29)),
+      const Duration(hours: 23, minutes: 59),
+    );
+    expect(
+      LocalGameArchive.isDailyChallengeLockedAt(DateTime.utc(2026, 10, 29, 23, 59)),
       false,
     );
+    await LocalGameArchive.clearDeviceUserData();
   });
   test('daily selection is stable, moderate or hard, and rotates', () {
     final day = DateTime.utc(2026, 10, 29);
@@ -118,12 +164,3 @@ void main() {
     );
   });
 }
-      true,
-    );
-    expect(
-      LocalGameArchive.dailyChallengeRemainingAt(DateTime.utc(2026, 10, 29)),
-      const Duration(hours: 23, minutes: 59),
-    );
-    expect(
-      LocalGameArchive.isDailyChallengeLockedAt(DateTime.utc(2026, 10, 29, 23, 59)),
-    await LocalGameArchive.clearDeviceUserData();

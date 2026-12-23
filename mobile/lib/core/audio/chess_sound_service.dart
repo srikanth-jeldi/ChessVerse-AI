@@ -32,7 +32,20 @@ class ChessSoundService {
   AudioPlayer? _uiPlayer;
   AudioPlayer? _errorPlayer;
 
-  bool enabled = true;
+  bool _enabled = true;
+  int _generation = 0;
+  bool get enabled => _enabled;
+  set enabled(bool value) {
+    if (_enabled == value) return;
+    _enabled = value;
+    if (!value) _generation++;
+  }
+
+  bool _isCurrent(int generation) =>
+      enabled && !_disposing && generation == _generation;
+
+  /// Cancel cues belonging to the previous screen without reloading sources.
+  void cancelPendingEffects() => _generation++;
   bool _disposing = false;
   final Set<AudioPlayer> _prepared = <AudioPlayer>{};
   final Map<AudioPlayer, Future<void>> _inFlight =
@@ -64,6 +77,7 @@ class ChessSoundService {
 
   Future<void> pieceMove(String pieceCode, {bool capture = false}) async {
     if (!enabled || _disposing) return;
+    final generation = _generation;
     final String normalized = pieceCode.toUpperCase();
     final String name = switch (normalized) {
       'P' => 'pawn',
@@ -86,6 +100,7 @@ class ChessSoundService {
       // Let the piece keep its identity (especially the horse/elephant cues)
       // before the impact sound is layered on top.
       await Future<void>.delayed(const Duration(milliseconds: 150));
+      if (!_isCurrent(generation)) return;
       await this.capture();
     }
   }
@@ -101,9 +116,11 @@ class ChessSoundService {
 
   Future<void> check() async {
     if (!enabled || _disposing) return Future<void>.value();
+    final generation = _generation;
     // A move/capture cue may have just started. A short gap keeps the check
     // alert crisp instead of masking the selected piece sound.
     await Future<void>.delayed(const Duration(milliseconds: 280));
+    if (!_isCurrent(generation)) return;
     return _play(
       _checkPlayer ??= AudioPlayer(playerId: 'chessverse-check'),
       'audio/chess_check.wav',
@@ -113,13 +130,16 @@ class ChessSoundService {
 
   Future<void> checkmate() async {
     if (!enabled || _disposing) return Future<void>.value();
+    final generation = _generation;
     await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (!_isCurrent(generation)) return;
     await _play(
       _checkmatePlayer ??= AudioPlayer(playerId: 'chessverse-checkmate'),
       'audio/chess_checkmate_dark.wav',
       volume: 1.0,
     );
     await Future<void>.delayed(const Duration(milliseconds: 520));
+    if (!_isCurrent(generation)) return;
     await _play(
       _victoryPlayer ??= AudioPlayer(playerId: 'chessverse-victory'),
       'audio/chess_victory.wav',
@@ -166,6 +186,7 @@ class ChessSoundService {
   Future<void> dispose() async {
     if (_disposing) return;
     _disposing = true;
+    _generation++;
     try {
       await Future.wait(_inFlight.values.toList());
       final players = <AudioPlayer>{
@@ -209,7 +230,8 @@ class ChessSoundService {
     String assetPath, {
     required double volume,
   }) async {
-    if (!enabled || _disposing) {
+    final generation = _generation;
+    if (!_isCurrent(generation)) {
       return;
     }
     try {
@@ -227,7 +249,7 @@ class ChessSoundService {
         } else {
           source = AssetSource(assetPath);
         }
-        if (!enabled || _disposing) return;
+        if (!_isCurrent(generation)) return;
         // Retain the bundled effect instead of repeatedly preparing a native
         // MediaPlayer source after every move (the default release mode).
         await player.setReleaseMode(ReleaseMode.stop);
@@ -242,13 +264,13 @@ class ChessSoundService {
           ),
         );
         await player.setVolume(volume);
-        if (!enabled || _disposing) return;
+        if (!_isCurrent(generation)) return;
         await player.setSource(source);
         _prepared.add(player);
       }
-      if (!enabled || _disposing) return;
+      if (!_isCurrent(generation)) return;
       await player.stop();
-      if (!enabled || _disposing) return;
+      if (!_isCurrent(generation)) return;
       await player.resume();
     } catch (_) {
       _prepared.remove(player);

@@ -121,6 +121,13 @@ class _ChallengeCard extends StatelessWidget {
       builder: (context, constraints) {
         final bool wide = constraints.maxWidth >= 520;
         final double artWidth = wide ? 204 : 104;
+        final streakButton = OutlinedButton(
+          onPressed: onOpenStreak,
+          child: const FittedBox(
+            fit: BoxFit.scaleDown,
+            child: UiText('View Daily Streak', textAlign: TextAlign.center),
+          ),
+        );
         final Widget play = ChessVerseButton(
           label: completed ? 'View today’s challenge' : 'Play Daily Challenge',
           icon: completed ? Icons.visibility_rounded : Icons.play_arrow_rounded,
@@ -210,18 +217,10 @@ class _ChallengeCard extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.w800),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: OutlinedButton(
-                    onPressed: onOpenStreak,
-                    child: const UiText(
-                      'View Daily Streak',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                ),
+                if (wide) Flexible(child: streakButton),
               ],
             ),
+            if (!wide) ...[const SizedBox(height: 8), streakButton],
           ],
         );
       },

@@ -47,6 +47,48 @@ class PostMatchAdService {
   int _completedMatchesSinceLastAd = 0;
   bool _stateLoaded = false;
   final AppPreferences _preferences = const AppPreferences();
+  static const String _firstGameKey = 'ads.firstCompletedGame';
+  Future<void> _firstGameQueue = Future<void>.value();
+  String? _firstGameId;
+  bool _firstGameLoaded = false;
+
+  // Each widget test has its own fake clock and secure storage. Futures from
+  // the preceding test must not schedule callbacks on its retired clock.
+  @visibleForTesting
+  void resetMatchHistoryForTesting() {
+    _firstGameQueue = Future<void>.value();
+    _firstGameLoaded = false;
+    _firstGameId = null;
+    _handledMatches.clear();
+  }
+
+  /// Serialize the first completed match across result and ad callbacks.
+  /// Storage failures keep interstitials disabled until a later retry.
+  Future<bool> mayShowAfterGame(String matchId) {
+    final result = Completer<bool>();
+    _firstGameQueue = _firstGameQueue.then((_) async {
+      try {
+        if (!_firstGameLoaded) {
+          _firstGameId = await _preferences.readString(_firstGameKey, fallback: '');
+          _firstGameLoaded = true;
+        }
+        if (matchId.startsWith('puzzle:')) {
+          result.complete(_firstGameId!.isNotEmpty);
+          return;
+        }
+        if (_firstGameId!.isEmpty) {
+          await _preferences.writeString(_firstGameKey, matchId);
+          _firstGameId = matchId;
+        }
+        result.complete(_firstGameId != matchId);
+      } catch (_) {
+        _firstGameLoaded = false;
+        result.complete(false);
+      }
+    });
+    return result.future;
+  }
+
   final Set<String> _handledMatches = <String>{};
   final Map<String, Future<bool>> _puzzleCompletions = {};
   Future<void> _puzzleQueue = Future<void>.value();
@@ -207,6 +249,7 @@ class PostMatchAdService {
     _lease = lease;
     _handledMatches.add(matchId);
     try {
+      if (!await mayShowAfterGame(matchId)) return;
       await _showAfterMatch(rewardedIntro);
     } finally {
       // A timed-out native display keeps its lease until actual dismissal.

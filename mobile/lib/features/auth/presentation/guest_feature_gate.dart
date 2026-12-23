@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/app_ui_localizations.dart';
+import '../../../core/zoko_preview/zoko_preview.dart';
 import '../data/auth_session_store.dart';
 import '../data/guest_feature_trial.dart';
 import 'auth_screen.dart';
@@ -8,6 +9,7 @@ import 'google_chat_gate.dart';
 
 abstract final class GuestFeatureGate {
   static Future<bool> allow(BuildContext context, GuestFeature feature) async {
+    if (ZokoPreview.enabled) return true;
     const store = AuthSessionStore();
     final session = await store.read();
     // Existing signed-in users are never asked to link an additional provider.

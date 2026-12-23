@@ -1,3 +1,4 @@
+import 'package:chessverse_ai/core/ads/post_match_ad_service.dart';
 import 'package:chessverse_ai/core/computer_game_store.dart';
 import 'package:chessverse_ai/main.dart';
 import 'package:flutter/foundation.dart';
@@ -23,6 +24,7 @@ void main() {
         'auth.isGuest': 'false',
       });
       ComputerGameStore.resetForTesting();
+      PostMatchAdService.instance.resetMatchHistoryForTesting();
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       const review = MethodChannel('dev.britannio.in_app_review');

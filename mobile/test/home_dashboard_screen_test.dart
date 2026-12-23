@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:chessverse_ai/core/app_ui_localizations.dart';
 import 'package:chessverse_ai/core/theme/app_theme.dart';
+import 'package:chessverse_ai/core/zoko_preview/zoko_preview.dart';
+import 'package:chessverse_ai/core/zoko_preview/zoko_preview_viewport.dart';
 import 'package:chessverse_ai/features/home/presentation/home_dashboard_screen.dart';
 import 'package:chessverse_ai/features/social/data/community_api.dart';
 
@@ -22,6 +24,9 @@ void main() {
   }) {
     return MaterialApp(
       theme: AppTheme.darkTheme,
+      builder: (_, child) => ZokoPreview.enabled
+          ? ZokoPreviewViewport(child: child!)
+          : child!,
       home: HomeDashboardScreen(
         playerName: playerName,
         onlinePlayerCount: onlinePlayerCount,
@@ -45,6 +50,27 @@ void main() {
     );
   }
 
+  testWidgets('Zoko phone Home scrolls from the pinned player header', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app(onOnline: () {}, onComputer: () {}));
+    final header = find.byKey(const ValueKey('pinned-preview-home-header'));
+    final name = find.text('Test Player');
+    final rivalHeading = find.text('CHOOSE YOUR AI RIVAL');
+    final nameTop = tester.getTopLeft(name).dy;
+    final rivalTop = tester.getTopLeft(rivalHeading).dy;
+    expect(nameTop, greaterThan(38));
+
+    await tester.dragFrom(tester.getCenter(header), const Offset(0, -110));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(name).dy, nameTop);
+    expect(tester.getTopLeft(rivalHeading).dy, lessThan(rivalTop));
+  }, skip: !ZokoPreview.enabled);
+
   testWidgets('Home flame opens the dedicated Daily Streak rewards page', (tester) async {
     tester.view.physicalSize = const Size(360, 720);
     tester.view.devicePixelRatio = 1;
@@ -56,8 +82,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('+10'), findsWidgets);
     expect(find.text('+40'), findsOneWidget);
-    final play = find.widgetWithText(FilledButton, 'Daily Puzzle');
-    expect(tester.getBottomLeft(play).dy, lessThanOrEqualTo(720));
+    final play = find.widgetWithText(FilledButton, 'Play Daily Challenge');
     expect(tester.getBottomLeft(play).dy, lessThanOrEqualTo(720));
 
     await tester.pageBack();

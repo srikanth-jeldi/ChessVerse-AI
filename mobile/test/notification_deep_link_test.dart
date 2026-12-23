@@ -28,12 +28,50 @@ void main() {
     );
 
     expect(decoded?.actionType, 'DAILY_PUZZLE');
+    expect(decoded?.destination, NotificationDestination.dailyChallenge);
     expect(decoded?.actionId, isNull);
+  });
+
+  test('payloads route to the page matching their notification category', () {
+    const cases = {
+      'DAILY_PUZZLE': NotificationDestination.dailyChallenge,
+      'DAILY_GAME_REMINDER': NotificationDestination.play,
+      'STREAK_REMINDER': NotificationDestination.dailyStreak,
+      'STREAK_REMINDER_DAY_5': NotificationDestination.dailyStreak,
+      'STREAK_MILESTONE': NotificationDestination.dailyStreak,
+      'TOURNAMENT_MATCH_READY': NotificationDestination.match,
+      'CHALLENGE_ACCEPTED': NotificationDestination.match,
+      'REVIEW': NotificationDestination.analysis,
+      'NOTIFICATIONS': NotificationDestination.inbox,
+    };
+    for (final entry in cases.entries) {
+      final request = NotificationOpenRequest.fromData(fallbackType: entry.key);
+      expect(
+        NotificationOpenRequest.decode(request.encode())?.destination,
+        entry.value,
+        reason: entry.key,
+      );
+    }
+  });
+
+  test('previously scheduled local reminders use the same routing', () {
+    expect(
+      NotificationOpenRequest.decode('open_play')?.destination,
+      NotificationDestination.play,
+    );
+    expect(
+      NotificationOpenRequest.decode('open_tournaments')?.communitySection,
+      2,
+    );
+    expect(
+      NotificationOpenRequest.decode('open_weekly_report')?.destination,
+      NotificationDestination.analysis,
+    );
   });
 
   test('invalid notification payload is ignored safely', () {
     expect(NotificationOpenRequest.decode(null), isNull);
-    expect(NotificationOpenRequest.decode('open_play'), isNull);
+    expect(NotificationOpenRequest.decode('unknown_payload'), isNull);
     expect(
       NotificationOpenRequest.decode('{"actionId":"missing-type"}'),
       isNull,
@@ -78,7 +116,9 @@ void main() {
   ) async {
     FlutterSecureStorage.setMockInitialValues({
       'auth.token': 'test-token',
-      'auth.expiresAt': DateTime.now().toUtc().add(const Duration(days: 1))
+      'auth.expiresAt': DateTime.now()
+          .toUtc()
+          .add(const Duration(days: 1))
           .toIso8601String(),
       'auth.displayName': 'Test Player',
     });

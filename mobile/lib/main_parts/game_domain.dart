@@ -400,12 +400,17 @@ class _SideChoiceArtwork extends StatelessWidget {
                   : 'assets/pieces/staunton_black_pawn.png',
               fit: BoxFit.contain,
               filterQuality: FilterQuality.high,
-              frameBuilder:
-                  (BuildContext context, Widget child, int? frame, bool sync) =>
-                      frame == null ? _fallbackPiece(glow, size) : child,
-              errorBuilder:
-                  (BuildContext context, Object error, StackTrace? _) =>
-                      _fallbackPiece(glow, size),
+              frameBuilder: (
+                BuildContext context,
+                Widget child,
+                int? frame,
+                bool sync,
+              ) => frame == null ? _fallbackPiece(glow, size) : child,
+              errorBuilder: (
+                BuildContext context,
+                Object error,
+                StackTrace? _,
+              ) => _fallbackPiece(glow, size),
             ),
     );
   }
@@ -441,6 +446,35 @@ double _aiPieceValue(String code) => switch (code) {
   'K' => 100.0,
   _ => 0.0,
 };
+
+/// Cheap ordering for the browser's bounded deep-analysis shortlist.
+double rankBrowserAiCandidate(
+  String from,
+  String to,
+  Map<String, ChessPiece> pieces, {
+  required bool aiPlaysWhite,
+}) {
+  final ChessPiece? moving = pieces[from];
+  if (moving == null || moving.white != aiPlaysWhite) {
+    return double.negativeInfinity;
+  }
+  final after = ChessRules.applyMove(from, to, pieces);
+  final target = ChessRules.positionOf(to);
+  final captured = pieces[to];
+  final bool attacked = after.entries.any(
+    (entry) =>
+        entry.value.white != aiPlaysWhite &&
+        ChessRules.attacksSquare(entry.key, to, after),
+  );
+  final bool givesCheck = ChessRules.isKingInCheck(!aiPlaysWhite, after);
+  final bool mates = givesCheck && !ChessRules.hasAnySafeMove(!aiPlaysWhite, after);
+  return (captured == null ? 0 : _aiPieceValue(captured.code) * 12) +
+      (mates ? 100000 : givesCheck ? 8 : 0) -
+      (attacked ? _aiPieceValue(moving.code) * 10 : 0) +
+      7 -
+      (target.file - 3.5).abs() -
+      (target.rank - 4.5).abs();
+}
 
 /// Scores a local AI move defensively when Stockfish cannot be reached.
 /// The previous offline fallback ignored the opponent's next reply and could
@@ -597,8 +631,8 @@ class BoardPalette {
 const Map<BoardSkin, BoardPalette> boardPalettes = <BoardSkin, BoardPalette>{
   BoardSkin.royalWalnut: BoardPalette(
     label: 'Walnut',
-    light: Color(0xFFD8C3A5),
-    dark: Color(0xFF7A4F2A),
+    light: AppColors.royalWalnutLightSquare,
+    dark: AppColors.royalWalnutDarkSquare,
     frame: Color(0xFF342113),
     accent: Color(0xFFD6A84F),
   ),
@@ -1107,57 +1141,57 @@ class ChessRules {
 }
 
 Map<String, ChessPiece> gamePiecesFromFen(String fen) {
-    final String board = fen.trim().split(RegExp(r'\s+')).first;
-    final List<String> ranks = board.split('/');
-    if (ranks.length != 8) {
-      throw StateError('Invalid curated puzzle FEN: $fen');
-    }
-    final Map<String, ChessPiece> pieces = <String, ChessPiece>{};
-    const String files = 'abcdefgh';
-    for (int rankIndex = 0; rankIndex < 8; rankIndex++) {
-      int fileIndex = 0;
-      for (final int rune in ranks[rankIndex].runes) {
-        final String token = String.fromCharCode(rune);
-        final int? empty = int.tryParse(token);
-        if (empty != null) {
-          fileIndex += empty;
-          continue;
-        }
-        if (fileIndex >= 8 || !'prnbqkPRNBQK'.contains(token)) {
-          throw StateError('Invalid curated puzzle FEN: $fen');
-        }
-        final bool white = token == token.toUpperCase();
-        pieces['${files[fileIndex]}${8 - rankIndex}'] = ChessPiece(
-          token.toUpperCase(),
-          white,
-        );
-        fileIndex++;
+  final String board = fen.trim().split(RegExp(r'\s+')).first;
+  final List<String> ranks = board.split('/');
+  if (ranks.length != 8) {
+    throw StateError('Invalid curated puzzle FEN: $fen');
+  }
+  final Map<String, ChessPiece> pieces = <String, ChessPiece>{};
+  const String files = 'abcdefgh';
+  for (int rankIndex = 0; rankIndex < 8; rankIndex++) {
+    int fileIndex = 0;
+    for (final int rune in ranks[rankIndex].runes) {
+      final String token = String.fromCharCode(rune);
+      final int? empty = int.tryParse(token);
+      if (empty != null) {
+        fileIndex += empty;
+        continue;
       }
-      if (fileIndex != 8) {
+      if (fileIndex >= 8 || !'prnbqkPRNBQK'.contains(token)) {
         throw StateError('Invalid curated puzzle FEN: $fen');
       }
+      final bool white = token == token.toUpperCase();
+      pieces['${files[fileIndex]}${8 - rankIndex}'] = ChessPiece(
+        token.toUpperCase(),
+        white,
+      );
+      fileIndex++;
     }
-    if (!ChessRules.hasOneKingPerSide(pieces)) {
-      throw StateError('Invalid chess FEN (expected one king per side): $fen');
+    if (fileIndex != 8) {
+      throw StateError('Invalid curated puzzle FEN: $fen');
     }
-    return pieces;
   }
+  if (!ChessRules.hasOneKingPerSide(pieces)) {
+    throw StateError('Invalid chess FEN (expected one king per side): $fen');
+  }
+  return pieces;
+}
 
 BoardSkin boardSkinForTheme(String boardTheme) => switch (boardTheme) {
-              'Ocean Teal' => BoardSkin.oceanTeal,
-              'Midnight Sapphire' => BoardSkin.midnightSapphire,
-              'Royal Emerald' || 'Emerald Arena' => BoardSkin.emeraldArena,
-              'Amethyst Clash' => BoardSkin.amethystClash,
-              'Desert Gold' => BoardSkin.desertGold,
-              'Frost Marble' => BoardSkin.frostMarble,
-              'Jade Dynasty' => BoardSkin.jadeDynasty,
-              'Azure Temple' => BoardSkin.azureTemple,
-              'Volcanic Obsidian' => BoardSkin.volcanicObsidian,
-              'Rose Quartz' => BoardSkin.roseQuartz,
-              'Celestial Silver' => BoardSkin.celestialSilver,
-              'Jade Glass' => BoardSkin.jadeGlass,
-              'Tournament' => BoardSkin.tournament,
-              'Marble' => BoardSkin.marble,
-              'Sapphire' || 'Neon Arena' => BoardSkin.sapphire,
-              _ => BoardSkin.royalWalnut,
-            };
+  'Ocean Teal' => BoardSkin.oceanTeal,
+  'Midnight Sapphire' => BoardSkin.midnightSapphire,
+  'Royal Emerald' || 'Emerald Arena' => BoardSkin.emeraldArena,
+  'Amethyst Clash' => BoardSkin.amethystClash,
+  'Desert Gold' => BoardSkin.desertGold,
+  'Frost Marble' => BoardSkin.frostMarble,
+  'Jade Dynasty' => BoardSkin.jadeDynasty,
+  'Azure Temple' => BoardSkin.azureTemple,
+  'Volcanic Obsidian' => BoardSkin.volcanicObsidian,
+  'Rose Quartz' => BoardSkin.roseQuartz,
+  'Celestial Silver' => BoardSkin.celestialSilver,
+  'Jade Glass' => BoardSkin.jadeGlass,
+  'Tournament' => BoardSkin.tournament,
+  'Marble' => BoardSkin.marble,
+  'Sapphire' || 'Neon Arena' => BoardSkin.sapphire,
+  _ => BoardSkin.royalWalnut,
+};

@@ -27,6 +27,25 @@ const MethodChannel _audioPlayerChannel =
 
 Future<void> _pumpGallery(WidgetTester tester) async {
   await tester.pump();
+  // Advancing the fake clock alone does not wait for PNG decoding.
+  final pieces = find.descendant(
+    of: find.byType(ChessCoin),
+    matching: find.byType(Image),
+  );
+  if (pieces.evaluate().isNotEmpty) {
+    final images = find.descendant(
+      of: find.byType(ChessCoin),
+      matching: find.byType(RawImage),
+    );
+    final count = find.byType(ChessCoin).evaluate().length;
+    int decoded() => tester.widgetList<RawImage>(images)
+        .where((i) => i.image != null).length;
+    for (var retry = 0; retry < 100 && decoded() < count; retry++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(decoded(), greaterThanOrEqualTo(count));
+  }
   for (int index = 0; index < 5; index += 1) {
     await tester.pump(const Duration(milliseconds: 120));
   }

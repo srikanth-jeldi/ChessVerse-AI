@@ -17,6 +17,20 @@ class MainActivity : FlutterActivity() {
     @Volatile private var selectedRenderMode = "unknown"
 
     override fun getRenderMode(): RenderMode {
+        // Internal A/B experiment only. Production must not switch rendering
+        // based on an unverified vendor-driver workaround or external intent.
+        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            val candidate = when (intent.getStringExtra("chessverse.test.render_mode")) {
+                "surface" -> RenderMode.surface
+                "texture" -> RenderMode.texture
+                else -> null
+            }
+            if (candidate != null) {
+                selectedRenderMode = candidate.name
+                android.util.Log.i("ChessVerseRenderer", "Internal renderer experiment: ${candidate.name}")
+                return candidate
+            }
+        }
         // ColorOS 12 can block the UI thread while FlutterSurfaceView attaches
         // its SurfaceHolder, producing an ANR in FlutterJNI.nativeSurfaceCreated.
         // The same driver-level stall has been observed on Itel Android 14
@@ -85,7 +99,17 @@ class MainActivity : FlutterActivity() {
             // the ad environment queue so diagnostics cannot hold up ads.
             val values = mutableMapOf(
                 "android_render_mode" to selectedRenderMode,
-                "android_api" to Build.VERSION.SDK_INT.toString()
+                "android_api" to Build.VERSION.SDK_INT.toString(),
+                // Device capability is not process architecture: some 64-bit
+                // chipsets run 32-bit Android/apps. GPU incidents must be
+                // compared against the engine actually loaded by the process.
+                "android_process_bitness" to if (android.os.Process.is64Bit()) "64" else "32",
+                // Public hardware identifiers only (never serial/Android ID).
+                // Needed to distinguish PowerVR EGL cohorts without creating
+                // a GL context or querying hidden system-property APIs.
+                "android_hardware" to Build.HARDWARE,
+                "android_board" to Build.BOARD,
+                "android_device" to Build.DEVICE
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 try {

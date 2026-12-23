@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../config/app_config.dart';
 import '../../features/auth/data/auth_session_store.dart';
 import '../diagnostics/firebase_bootstrap.dart';
+import '../zoko_preview/zoko_preview.dart';
 
 /// Privacy-safe product analytics for the release funnel.
 ///
@@ -44,6 +45,7 @@ abstract final class AppAnalytics {
     String? format,
     bool? assisted,
   }) async {
+    if (ZokoPreview.enabled) return;
     final parameters = <String, Object>{
       'tracking_version': 2,
       if (mode != null) 'mode': _safeEnum(mode),
@@ -133,6 +135,7 @@ abstract final class AppAnalytics {
     String name,
     String context,
   ) async {
+    if (ZokoPreview.enabled) return;
     try {
       await http
           .post(

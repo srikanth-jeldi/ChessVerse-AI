@@ -10,18 +10,22 @@ class EngineApi {
   Future<Map<String, dynamic>> bestMove({
     required String fen,
     required int level,
+    Duration timeout = const Duration(seconds: 5),
   }) async {
     final http.Response response;
+    final client = http.Client();
     try {
-      response = await http
+      response = await client
           .post(
             Uri.parse('${AppConfig.apiBaseUrl}/api/v1/engine/best-move'),
             headers: const <String, String>{'Content-Type': 'application/json'},
             body: jsonEncode(<String, Object>{'fen': fen, 'level': level}),
           )
-          .timeout(const Duration(seconds: 5));
+          .timeout(timeout);
     } catch (_) {
       throw const EngineApiException('Chess engine is unavailable.');
+    } finally {
+      client.close();
     }
 
     final Object? decoded;

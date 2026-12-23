@@ -7,9 +7,14 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:audioplayers/audioplayers.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
+import 'package:flutter/foundation.dart' as foundation
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
+
+import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
+
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter_facebook_auth/flutter_facebook_auth.dart';
@@ -17,6 +22,7 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'core/analytics/app_analytics.dart';
 import 'core/academy_activity.dart';
+import 'core/lazy_destination_stack.dart';
 import 'features/analysis/domain/mistake_bank_sync.dart';
 import 'features/analysis/data/personal_mistake_backup.dart';
 import 'features/auth/data/guest_progress_merge.dart';
@@ -34,6 +40,7 @@ import 'core/analysis_dashboard_localizations.dart';
 import 'core/computer_game_store.dart';
 import 'core/review_narrative_localizations.dart';
 import 'core/ads/post_match_ad_service.dart';
+import 'core/ads/rewarded_coin_service.dart';
 import 'core/audio/chess_sound_service.dart';
 import 'core/audio/cloud_narration_service.dart';
 import 'core/audio/live_move_voice.dart';
@@ -41,6 +48,7 @@ import 'core/coach_persona.dart';
 import 'features/coaches/coach_picker_screen.dart';
 import 'core/auth/facebook_sdk_ready.dart';
 import 'core/app_preferences.dart';
+import 'core/adaptive_ai_level.dart';
 import 'core/app_update_prompt.dart';
 import 'core/web_launch_policy.dart';
 import 'core/chess_piece_appearance.dart';
@@ -61,6 +69,8 @@ import 'core/widgets/live_voice_toggle.dart';
 import 'core/widgets/wait_for_current_route.dart';
 import 'core/widgets/coin_balance_badge.dart';
 import 'core/desktop_navigation_bridge.dart';
+import 'core/zoko_preview/zoko_preview.dart';
+import 'core/zoko_preview/zoko_preview_viewport.dart';
 import 'features/auth/data/auth_api.dart';
 import 'features/auth/data/auth_session_store.dart';
 import 'features/auth/presentation/auth_screen.dart';
@@ -69,6 +79,7 @@ import 'features/engine/data/engine_api.dart';
 import 'features/analysis/domain/ai_review_report.dart';
 import 'features/analysis/data/game_analysis_api.dart';
 import 'features/analysis/presentation/analysis_screen.dart';
+import 'features/analysis/presentation/position_retry_reward_dialog.dart';
 import 'features/analysis/presentation/adaptive_ai_review.dart';
 import 'features/home/presentation/home_dashboard_screen.dart';
 import 'features/daily_challenge/presentation/daily_challenge_screen.dart';
@@ -135,6 +146,9 @@ List<SavedMoveReview> _savedReviewsFromCloud(CloudAnalysisJob job) => job.plies
 
 final Completer<void> _localArchiveReady = Completer<void>();
 
+bool get _androidStartup => !kIsWeb &&
+    foundation.defaultTargetPlatform == foundation.TargetPlatform.android;
+
 Future<void> _configureSystemUiAfterFirstFrame() async {
   await StartupSystemUi.configure();
 }
@@ -144,8 +158,12 @@ Future<void> _initializeAfterFirstFrame() async {
   // This is especially important on low-end Android devices where secure
   // storage, timezone setup and SDK platform channels can otherwise compete
   // with surface creation and inflate cold-start time.
-  await Future<void>.delayed(const Duration(milliseconds: 650));
-
+  if (_androidStartup) {
+    await WidgetsBinding.instance.waitUntilFirstFrameRasterized
+        .timeout(const Duration(milliseconds: 650), onTimeout: () {});
+  } else {
+    await Future<void>.delayed(const Duration(milliseconds: 650));
+  }
   startAcademyMistakeSync();
   PersonalMistakeBackup.instance.start();
   final Future<void> archiveTask = () async {
@@ -190,7 +208,7 @@ Future<void> _initializeAfterFirstFrame() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (kIsWeb) {
+  if (kIsWeb && !ZokoPreview.enabled) {
     try {
       await ensureFacebookSdkReady().timeout(const Duration(seconds: 8));
       await FacebookAuth.instance.webAndDesktopInitialize(
@@ -229,9 +247,12 @@ class ChessVerseApp extends StatelessWidget {
         debugShowCheckedModeBanner: false,
         theme: ChessVerseTheme.dark(),
         builder: (BuildContext context, Widget? child) {
+          final content = child ?? const SizedBox.shrink();
           return NetworkStatusLayer(
             child: ChessVerseAppBackdrop(
-              child: child ?? const SizedBox.shrink(),
+              child: ZokoPreview.enabled
+                  ? ZokoPreviewViewport(child: content)
+                  : content,
             ),
           );
         },
@@ -428,6 +449,7 @@ class _SplashGateState extends State<SplashGate> {
   List<Map<String, dynamic>> _practiceWinners = const [];
   int _primaryDestination = 0;
   int _communitySection = 0;
+  bool _zokoPiecesQueued = false;
   int _tournamentMenuVisit = 0;
 
   @override
@@ -439,19 +461,11 @@ class _SplashGateState extends State<SplashGate> {
     _forceFreshWebLogin = consumeFreshWebLaunch();
     // Email links select the invitation inbox; joining still requires explicit
     // acceptance by the verified owner of the invited address on the server.
-    if (kIsWeb && Uri.base.queryParameters.containsKey('clubInvite')) {
+    if (kIsWeb && !ZokoPreview.enabled &&
+        Uri.base.queryParameters.containsKey('clubInvite')) {
       _primaryDestination = 5;
       _communitySection = 1;
     }
-    DailyReminderService.instance.playOpenRequests.addListener(
-      _openPlayFromReminder,
-    );
-    DailyReminderService.instance.tournamentOpenRequests.addListener(
-      _openTournamentsFromReminder,
-    );
-    DailyReminderService.instance.weeklyReportOpenRequests.addListener(
-      _openWeeklyReportFromReminder,
-    );
     DailyReminderService.instance.actionOpenRequests.addListener(
       _openNotificationAction,
     );
@@ -466,6 +480,21 @@ class _SplashGateState extends State<SplashGate> {
     if (kIsWeb) return;
     if (_splashArtworkLoadingStarted) return;
     _splashArtworkLoadingStarted = true;
+    if (_androidStartup) {
+      // Restore as soon as the archive is ready. The timer only controls
+      // the slow-launch indicator and cannot overwrite a completed login.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_restoreSession(forceFreshLogin: _forceFreshWebLogin));
+        }
+      });
+      _timer = Timer(const Duration(milliseconds: 900), () {
+        if (mounted && _stage == _RootStage.splash) {
+          setState(() => _stage = _RootStage.loading);
+        }
+      });
+      return;
+    }
     final Size viewport = MediaQuery.sizeOf(context);
     // Match BrandedSplash exactly: every landscape surface preloads the wide
     // artwork, including phones rotated before or during app startup.
@@ -497,6 +526,20 @@ class _SplashGateState extends State<SplashGate> {
   }
 
   Future<void> _restoreSession({required bool forceFreshLogin}) async {
+    final startupWatch = Stopwatch()..start();
+    void milestone(String phase) {
+      AppDiagnostics.log('session_startup_phase', {
+        'phase': phase,
+        'elapsedMs': startupWatch.elapsedMilliseconds,
+      });
+      if (kDebugMode) {
+        debugPrint(
+          'session_startup_phase $phase ${startupWatch.elapsedMilliseconds}ms',
+        );
+      }
+    }
+
+    milestone('archive_wait');
     // LocalGameArchive starts after the first frame. Bound the wait so a slow
     // device/keystore can never leave the app permanently on its loader.
     try {
@@ -518,6 +561,7 @@ class _SplashGateState extends State<SplashGate> {
 
     StoredAuthSession? session;
     try {
+      milestone('session_read');
       session = await _sessionStore.read(allowRefresh: true);
     } on Object {
       // Browser privacy modes and damaged secure-storage state can reject the
@@ -532,7 +576,7 @@ class _SplashGateState extends State<SplashGate> {
       return;
     }
     if (session == null) {
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      milestone('onboarding_ready');
       if (mounted) setState(() => _stage = _RootStage.onboarding);
       return;
     }
@@ -542,6 +586,7 @@ class _SplashGateState extends State<SplashGate> {
         restoredSession.refreshToken != null &&
         restoredSession.refreshToken!.isNotEmpty) {
       try {
+        milestone('token_refresh');
         final Map<String, dynamic> rotated = await _authApi.refresh(
           restoredSession.refreshToken!,
         );
@@ -580,9 +625,10 @@ class _SplashGateState extends State<SplashGate> {
     String? photoUrl = restoredSession.photoUrl;
     bool isGuest = restoredSession.isGuest;
     try {
+      milestone('profile_fetch');
       final Map<String, dynamic> player = await _authApi.currentPlayer(
         restoredSession.token,
-      );
+      ).timeout(const Duration(milliseconds: 1200));
       playerName =
           _profileValue(player['displayName']) ??
           _profileValue(player['username']) ??
@@ -591,6 +637,8 @@ class _SplashGateState extends State<SplashGate> {
       email = _profileValue(player['email']) ?? email;
       photoUrl = _profileValue(player['photoUrl']) ?? photoUrl;
       isGuest = player['guest'] as bool? ?? isGuest;
+    } on TimeoutException {
+      // Keep a valid local session when the profile service is slow.
     } on AuthApiException catch (error) {
       if (error.statusCode == 401 || error.statusCode == 403) {
         await _sessionStore.clear();
@@ -601,12 +649,14 @@ class _SplashGateState extends State<SplashGate> {
       // network is temporarily unavailable.
     }
     try {
-      await syncCosmeticLoadoutForSession(restoredSession.token);
+      milestone('cosmetics_fetch');
+      await syncCosmeticLoadoutForSession(restoredSession.token).timeout(const Duration(milliseconds: 1200));
     } on Object {
       // The sync resets pieces to normal before the network request. Never
       // retain another account's premium selection while offline.
     }
     if (!mounted) return;
+    milestone('local_progress_restore');
     final restoredIdentity = await _sessionStore.progressIdentity(
       restoredSession,
     );
@@ -614,6 +664,7 @@ class _SplashGateState extends State<SplashGate> {
     await LocalGameArchive.activateIdentity(restoredIdentity);
     if (!mounted) return;
     _enableCloudSync(restoredSession.token);
+    milestone('home_ready');
     setState(() {
       _playerName = playerName;
       _username = username;
@@ -622,9 +673,6 @@ class _SplashGateState extends State<SplashGate> {
       _isGuest = isGuest;
       _stage = _RootStage.home;
     });
-    _openPlayFromReminder();
-    _openTournamentsFromReminder();
-    _openWeeklyReportFromReminder();
     final bool openedNotification = _openNotificationAction();
     // Do not make active-match recovery wait for profile/progress sync. A
     // killed mobile process has a short server grace window and must reopen
@@ -759,7 +807,9 @@ class _SplashGateState extends State<SplashGate> {
       final List<TournamentDto> current =
           community.tournaments
               .where(
-                (event) => event.status == 'OPEN' || event.status == 'ACTIVE',
+                (event) =>
+                    (!ZokoPreview.enabled || event.clubId == null) &&
+                    (event.status == 'OPEN' || event.status == 'ACTIVE'),
               )
               .toList()
             ..sort((a, b) {
@@ -841,8 +891,9 @@ class _SplashGateState extends State<SplashGate> {
     // Rewards are credited immediately, but their dialog belongs to the home
     // route. Covering a finishing game cancels its route-scoped victory voice.
     // Also avoid interrupting a move, a lesson, or another open screen.
-    if (!await waitForCurrentRoute(context,
-        isValid: () => mounted && _stage == _RootStage.home)) return;
+    final ready = await waitForCurrentRoute(context,
+        isValid: () => mounted && _stage == _RootStage.home);
+    if (!mounted || !ready || _stage != _RootStage.home) return;
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -1083,15 +1134,6 @@ class _SplashGateState extends State<SplashGate> {
     DesktopNavigationBridge.request.removeListener(_handleDesktopNavigation);
     GoogleChatGate.onAuthenticated = null;
     LocalGameArchive.activityRevision.removeListener(_handleBadgeProgress);
-    DailyReminderService.instance.playOpenRequests.removeListener(
-      _openPlayFromReminder,
-    );
-    DailyReminderService.instance.tournamentOpenRequests.removeListener(
-      _openTournamentsFromReminder,
-    );
-    DailyReminderService.instance.weeklyReportOpenRequests.removeListener(
-      _openWeeklyReportFromReminder,
-    );
     DailyReminderService.instance.actionOpenRequests.removeListener(
       _openNotificationAction,
     );
@@ -1143,43 +1185,6 @@ class _SplashGateState extends State<SplashGate> {
     });
   }
 
-  void _openPlayFromReminder() {
-    if (!mounted ||
-        _stage != _RootStage.home ||
-        !DailyReminderService.instance.hasPendingPlayOpen) {
-      return;
-    }
-    DailyReminderService.instance.takePendingPlayOpen();
-    setState(() => _primaryDestination = 1);
-    unawaited(DailyReminderService.instance.recordPlayOpened());
-  }
-
-  void _openTournamentsFromReminder() {
-    if (!mounted ||
-        _stage != _RootStage.home ||
-        !DailyReminderService.instance.hasPendingTournamentOpen) {
-      return;
-    }
-    DailyReminderService.instance.takePendingTournamentOpen();
-    setState(() {
-      _communitySection = 2;
-      _primaryDestination = 5;
-    });
-  }
-
-  void _openWeeklyReportFromReminder() {
-    if (!mounted ||
-        _stage != _RootStage.home ||
-        !DailyReminderService.instance.hasPendingWeeklyReportOpen) {
-      return;
-    }
-    DailyReminderService.instance.takePendingWeeklyReportOpen();
-    _push(
-      context,
-      AnalysisScreen(onSetUpBoard: () => _openPositionCreator(context)),
-    );
-  }
-
   bool _openNotificationAction() {
     if (!mounted || _stage != _RootStage.home) return false;
     final NotificationOpenRequest? request = DailyReminderService.instance
@@ -1194,17 +1199,16 @@ class _SplashGateState extends State<SplashGate> {
 
   Future<void> _routeNotificationAction(NotificationOpenRequest request) async {
     if (!mounted || _stage != _RootStage.home) return;
-    final String action = request.actionType.toUpperCase();
-    if (action == 'NOTIFICATIONS') {
+    final destination = request.destination;
+    if (destination == NotificationDestination.inbox) {
       await _openNotificationCenter(context);
       return;
     }
-    if (action == 'DAILY_PUZZLE') {
-      await _openGame(context, GameMode.daily);
+    if (destination == NotificationDestination.dailyChallenge) {
+      _showDailyChallenge(context);
       return;
     }
-    if (action == 'MATCH' || action == 'TOURNAMENT_MATCH_READY' ||
-        action == 'CHALLENGE_ACCEPTED') {
+    if (destination == NotificationDestination.match) {
       final StoredAuthSession? session = await const AuthSessionStore().read();
       if (!mounted) return;
       if (session != null && request.actionId != null) {
@@ -1214,7 +1218,7 @@ class _SplashGateState extends State<SplashGate> {
       }
       return;
     }
-    if (action == 'ANALYSIS' || action == 'REVIEW') {
+    if (destination == NotificationDestination.analysis) {
       final id = request.actionId;
       final game = id == null
           ? null
@@ -1245,13 +1249,11 @@ class _SplashGateState extends State<SplashGate> {
       );
       return;
     }
-    if (action == 'STREAK_MILESTONE') {
+    if (destination == NotificationDestination.dailyStreak) {
       _showDailyStreak(context);
       return;
     }
-    if (action == 'DAILY_GAME_REMINDER' ||
-        action == 'STREAK_REMINDER' ||
-        action.startsWith('STREAK_REMINDER_DAY_')) {
+    if (destination == NotificationDestination.play) {
       Navigator.of(context).popUntil((route) => route.isFirst);
       _selectPrimaryDestination(1);
       return;
@@ -1275,7 +1277,12 @@ class _SplashGateState extends State<SplashGate> {
           id: targetId,
           token: session.token,
           api: const CommunityApi(),
-          onOpenMatch: (id) => _openAcceptedChallenge(session.token, id),
+          onOpenMatch: (match) => _openGame(
+            context,
+            GameMode.online,
+            initialOnlineMatch: match,
+            initialAuthToken: session.token,
+          ),
         ),
       );
       return;
@@ -1305,6 +1312,29 @@ class _SplashGateState extends State<SplashGate> {
 
   @override
   Widget build(BuildContext context) {
+    if (ZokoPreview.enabled && !_zokoPiecesQueued && _stage == _RootStage.home) {
+      _zokoPiecesQueued = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        for (final white in [true, false]) {
+          for (final code in ['K', 'Q', 'R', 'B', 'N', 'P']) {
+            unawaited(precacheImage(
+              AssetImage(pieceAsset(ChessPiece(code, white))),
+              context,
+              onError: (_, _) {},
+            ));
+          }
+        }
+      });
+    }
+    if (ZokoPreview.enabled &&
+        (_stage == _RootStage.onboarding ||
+            _stage == _RootStage.auth ||
+            _stage == _RootStage.home)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ZokoPreview.ready();
+      });
+    }
     if (!_updatePromptScheduled &&
         _stage == _RootStage.home &&
         _primaryDestination == 0) {
@@ -1323,6 +1353,14 @@ class _SplashGateState extends State<SplashGate> {
           );
         });
       });
+    }
+    // Avoid cross-fading two full-screen layers while the first home frame
+    // is being painted. Later navigation keeps its usual transitions.
+    if (_androidStartup && _stage == _RootStage.splash) {
+      return const BrandedSplash(key: ValueKey<String>('splash-artwork'));
+    }
+    if (_androidStartup && _stage == _RootStage.loading) {
+      return const ChessVerseLoadingScreen(key: ValueKey<String>('loading'));
     }
     return AnimatedSwitcher(
       duration: const Duration(milliseconds: 520),
@@ -1368,9 +1406,6 @@ class _SplashGateState extends State<SplashGate> {
               _isGuest = result.isGuest;
               _stage = _RootStage.home;
             });
-            _openPlayFromReminder();
-            _openTournamentsFromReminder();
-            _openWeeklyReportFromReminder();
             _openNotificationAction();
             unawaited(
               AppAnalytics.logAuthentication(
@@ -1435,7 +1470,7 @@ class _SplashGateState extends State<SplashGate> {
         coinBalance: _coinBalance,
         nextTournament: _nextTournament,
         practiceWinners: _practiceWinners,
-        onPlayVsAi: () => _chooseSideAndOpen(context, GameMode.computer),
+        onPlayVsAi: () => _quickPlay(context),
         onAiPersonaSelected: (String name) => _chooseSideAndOpen(
           context,
           GameMode.computer,
@@ -1581,8 +1616,12 @@ class _SplashGateState extends State<SplashGate> {
         email: _email,
         profilePhotoUrl: _photoUrl,
         isGuest: _isGuest,
-        onSecureProgress: _isGuest ? () => _secureGuestProgress(context) : null,
-        onLinkedAccounts: !_isGuest ? () => _openLinkedAccounts(context) : null,
+        onSecureProgress: _isGuest && !ZokoPreview.enabled
+            ? () => _secureGuestProgress(context)
+            : null,
+        onLinkedAccounts: !_isGuest && !ZokoPreview.enabled
+            ? () => _openLinkedAccounts(context)
+            : null,
         onAcademy: () => _openMyAcademy(context),
         onDisplayNameChanged: _updateDisplayName,
         onProfilePhotoChanged: _updateProfilePhoto,
@@ -1635,10 +1674,9 @@ class _SplashGateState extends State<SplashGate> {
         // (for example when DevTools was docked or the window was resized).
         final bool genuineWideLayout = size.maxWidth >= 700;
         final bool useDesktopSidebar = genuineWideLayout;
-        final Widget destinationStack = IndexedStack(
-          index: _primaryDestination,
-          children: destinations,
-        );
+        final Widget destinationStack = _androidStartup
+            ? LazyDestinationStack(index: _primaryDestination, children: destinations)
+            : IndexedStack(index: _primaryDestination, children: destinations);
         final double coinTop = switch (_primaryDestination) {
           1 => useDesktopSidebar ? 25 : 8,
           3 => useDesktopSidebar ? 18 : 10,
@@ -1966,6 +2004,14 @@ class _SplashGateState extends State<SplashGate> {
     } else {
       await _chooseSideAndOpen(context, GameMode.local);
     }
+  }
+
+  Future<void> _quickPlay(BuildContext context) async {
+    final level = await AdaptiveAiLevel.suggest().timeout(
+      const Duration(milliseconds: 400), onTimeout: () => 4,
+    );
+    if (!context.mounted) return;
+    await _openGame(context, GameMode.computer, aiLevel: level.toDouble());
   }
 
   Future<void> _chooseSideAndOpen(
@@ -2431,24 +2477,34 @@ class _SplashGateState extends State<SplashGate> {
                             wide ? 48 : 18,
                             shortLandscape ? 12 : 18,
                           ),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: () => Navigator.of(context).pop(
-                                _GameLaunchChoice(
-                                  selected,
-                                  ratingToEngineLevel(selectedRating.round())
-                                      .toDouble(),
-                                  selectedStyle,
-                                  opponentName: selectedPersona,
+                          child: Row(
+                            children: [
+                              if (ZokoPreview.enabled) ...[
+                                OutlinedButton(
+                                  onPressed: () => Navigator.of(context).pop(),
+                                  child: const UiActionText('Back'),
+                                ),
+                                const SizedBox(width: 8),
+                              ],
+                              Expanded(
+                                child: FilledButton.icon(
+                                  onPressed: () => Navigator.of(context).pop(
+                                    _GameLaunchChoice(
+                                      selected,
+                                      ratingToEngineLevel(selectedRating.round())
+                                          .toDouble(),
+                                      selectedStyle,
+                                      opponentName: selectedPersona,
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.play_arrow_rounded),
+                                  label: UiActionText(
+                                    'START AS {0}',
+                                    values: [selected.label.toUpperCase()],
+                                  ),
                                 ),
                               ),
-                              icon: const Icon(Icons.play_arrow_rounded),
-                              label: UiActionText(
-                                'START AS {0}',
-                                values: [selected.label.toUpperCase()],
-                              ),
-                            ),
+                            ],
                           ),
                         ),
                       ],
@@ -2587,8 +2643,8 @@ class _SplashGateState extends State<SplashGate> {
   }) async {
     if (mode == GameMode.computer) {
       try {
-        final owner = await ComputerGameStore.activeOwner();
-        final saved = await ComputerGameStore.load(owner);
+        final owner = await ComputerGameStore.activeOwner().timeout(const Duration(milliseconds: 400));
+        final saved = await ComputerGameStore.load(owner).timeout(const Duration(milliseconds: 800));
         if (!context.mounted) return;
         if (resumeDraft == null &&
             saved.isNotEmpty &&
@@ -2601,7 +2657,7 @@ class _SplashGateState extends State<SplashGate> {
           owner,
           customPosition ? null : resumeDraft,
           replacing: saved.isEmpty ? null : saved.first,
-        );
+        ).timeout(const Duration(milliseconds: 900));
         if (!context.mounted) return;
       } catch (_) {
         // The board is local-first; cloud draft sync must not block launch.
@@ -2904,6 +2960,7 @@ class _SplashGateState extends State<SplashGate> {
   }
 
   Future<void> _secureGuestProgress(BuildContext currentRouteContext) async {
+    if (ZokoPreview.enabled) return;
     final StoredAuthSession? session = await _sessionStore.read();
     if (session == null || !session.isGuest || !currentRouteContext.mounted) {
       return;
@@ -2930,6 +2987,7 @@ class _SplashGateState extends State<SplashGate> {
   }
 
   Future<void> _openLinkedAccounts(BuildContext context) async {
+    if (ZokoPreview.enabled) return;
     final StoredAuthSession? session = await _sessionStore.read();
     if (session == null || !context.mounted) return;
     await Navigator.of(context).push(

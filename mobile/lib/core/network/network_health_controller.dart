@@ -6,20 +6,26 @@ import 'package:http/http.dart' as http;
 
 import '../config/app_config.dart';
 import '../diagnostics/app_diagnostics.dart';
+import '../zoko_preview/zoko_preview.dart';
 import 'transport_error.dart';
 
 enum NetworkHealth { checking, online, slow, offline, apiUnavailable }
 
 class NetworkHealthController extends ChangeNotifier
     with WidgetsBindingObserver {
-  NetworkHealthController._();
+  NetworkHealthController._() : _confirmSlow = ZokoPreview.enabled;
 
   @visibleForTesting
-  NetworkHealthController.forTesting(NetworkHealth health) : _health = health;
+  NetworkHealthController.forTesting(
+    NetworkHealth health, {
+    this._confirmSlow = false,
+  }) : _health = health;
 
   static final NetworkHealthController instance = NetworkHealthController._();
 
   final Connectivity _connectivity = Connectivity();
+  final bool _confirmSlow;
+  bool _previousProbeWasSlow = false;
   StreamSubscription<List<ConnectivityResult>>? _subscription;
   Timer? _probeTimer;
   NetworkHealth _health = NetworkHealth.checking;
@@ -163,6 +169,11 @@ class NetworkHealthController extends ChangeNotifier
   }
 
   void _setHealth(NetworkHealth value) {
+    final previousProbeWasSlow = _previousProbeWasSlow;
+    _previousProbeWasSlow = value == NetworkHealth.slow;
+    if (_confirmSlow && value == NetworkHealth.slow && !previousProbeWasSlow) {
+      return;
+    }
     if (value != NetworkHealth.apiUnavailable) {
       _apiUnavailableDismissed = false;
     }

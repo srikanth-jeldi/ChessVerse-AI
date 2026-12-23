@@ -122,6 +122,47 @@ void main() {
       find.byKey(const ValueKey<String>('prominent-turn-banner')),
       findsOneWidget,
     );
+    final board = tester.widget<ChessBoard>(find.byType(ChessBoard));
+    await tester.pump(const Duration(milliseconds: 1800));
+    expect(find.text('YOUR TURN'), findsNothing);
+    expect(tester.widget<ChessBoard>(find.byType(ChessBoard)), same(board));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.text('YOUR TURN'), findsOneWidget);
+    expect(tester.widget<ChessBoard>(find.byType(ChessBoard)), same(board));
+  });
+
+  testWidgets('unchanged tiles reuse their widget and call the latest handler',
+      (tester) async {
+    String? tapped;
+    Widget board(String? selected) => MaterialApp(
+      home: Scaffold(
+        body: ChessBoard(
+          pieces: const {'e4': ChessPiece('P', true)},
+          selectedSquare: selected,
+          coachArrowFrom: null,
+          coachArrowTo: null,
+          legalTargets: const {},
+          lastFromSquare: null,
+          lastToSquare: null,
+          lastCaptureSquare: null,
+          moveSequence: 0,
+          checkedKingSquare: null,
+          decisiveSquare: null,
+          flipped: false,
+          showCoordinates: true,
+          palette: boardPalettes[BoardSkin.royalWalnut]!,
+          onSquareTap: (square) => tapped = '$selected-$square',
+        ),
+      ),
+    );
+    await tester.pumpWidget(board(null));
+    final other = find.byKey(const ValueKey('square-e5'));
+    final tile = tester.widget<BoardSquare>(other);
+    await tester.pumpWidget(board('e4'));
+    expect(tester.widget<BoardSquare>(other), same(tile));
+    expect(tester.widget<BoardSquare>(find.byKey(const ValueKey('square-e4'))).selected, isTrue);
+    await tester.tap(other);
+    expect(tapped, 'e4-e5');
   });
 
   testWidgets('coach recommendation suppresses the previous-move arrow', (

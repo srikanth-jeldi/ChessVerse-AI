@@ -29,6 +29,7 @@ class SavedMoveReview {
   final String bestMove;
   final String classification;
   final String coachingTheme;
+
   /// Actual mover clock at the move, null for untimed or missing clock data.
   final int? clockSecondsBefore;
   final int centipawnLoss;
@@ -41,15 +42,19 @@ class SavedMoveReview {
   final List<String> principalVariation;
 
   static List<SavedMoveReview> retainRecordedClocks(
-    List<SavedMoveReview> incoming, List<SavedMoveReview> previous,
+    List<SavedMoveReview> incoming,
+    List<SavedMoveReview> previous,
   ) {
     String key(SavedMoveReview r) => '${r.ply}|${r.fenBefore}|${r.playedMove}';
     final clocks = {for (final r in previous) key(r): r.clockSecondsBefore};
     return incoming.map((r) {
       final clock = r.clockSecondsBefore ?? clocks[key(r)];
-      return clock == r.clockSecondsBefore ? r : SavedMoveReview.fromJson({
-        ...r.toJson(), 'clockSecondsBefore': clock,
-      });
+      return clock == r.clockSecondsBefore
+          ? r
+          : SavedMoveReview.fromJson({
+              ...r.toJson(),
+              'clockSecondsBefore': clock,
+            });
     }).toList();
   }
 
@@ -363,7 +368,9 @@ int dailyPuzzleActivityCoins(Iterable<String> ids, DateTime now) {
   DateTime? previous;
   var streak = 0, total = 0;
   for (final day in days) {
-    streak = previous != null && day.difference(previous).inDays == 1 ? streak + 1 : 1;
+    streak = previous != null && day.difference(previous).inDays == 1
+        ? streak + 1
+        : 1;
     total += dated[day]! ? dailyPuzzleRewardCoins(streak) : 35;
     previous = day;
   }
@@ -526,7 +533,7 @@ class LocalGameArchive {
         if (generation != _archiveGeneration) return;
         // Ignore a legacy or partially written archive and start clean.
         _games.clear();
-    _dailyProofs.clear();
+        _dailyProofs.clear();
       }
     }
     final String? raw = values[_completedDailyKey];
@@ -549,8 +556,14 @@ class LocalGameArchive {
     if (proofRaw != null) {
       try {
         final decoded = jsonDecode(proofRaw) as Map<String, dynamic>;
-        decoded.forEach((key, value) { if (value is List) _dailyProofs[key] = value.whereType<String>().toList(); });
-      } catch (_) { /* A corrupt pending proof must not prevent archive loading. */ }
+        decoded.forEach((key, value) {
+          if (value is List) {
+            _dailyProofs[key] = value.whereType<String>().toList();
+          }
+        });
+      } catch (_) {
+        /* A corrupt pending proof must not prevent archive loading. */
+      }
     }
     _dailyStreak = int.tryParse(values[_dailyStreakKey] ?? '') ?? 0;
     final String? puzzlesRaw = values[_completedPuzzlesKey];
@@ -699,8 +712,10 @@ class LocalGameArchive {
       bookPlies: current.bookPlies,
       firstDeviationPly: current.firstDeviationPly,
       initialFen: current.initialFen,
-      moveReviews: SavedMoveReview.retainRecordedClocks(reviews, current.moveReviews)
-        ..sort((SavedMoveReview a, SavedMoveReview b) => a.ply - b.ply),
+      moveReviews: SavedMoveReview.retainRecordedClocks(
+        reviews,
+        current.moveReviews,
+      )..sort((SavedMoveReview a, SavedMoveReview b) => a.ply - b.ply),
     );
     unawaited(_persistGames());
     activityRevision.value++;
@@ -742,8 +757,9 @@ class LocalGameArchive {
       bookPlies: bookPlies ?? current.bookPlies,
       firstDeviationPly: firstDeviationPly ?? current.firstDeviationPly,
       initialFen: current.initialFen,
-      moveReviews: reviews == null ? current.moveReviews :
-          SavedMoveReview.retainRecordedClocks(reviews, current.moveReviews),
+      moveReviews: reviews == null
+          ? current.moveReviews
+          : SavedMoveReview.retainRecordedClocks(reviews, current.moveReviews),
     );
     unawaited(_persistGames());
     activityRevision.value++;
@@ -778,8 +794,10 @@ class LocalGameArchive {
     for (final game in restored) {
       if (excludeFromSavedGames(game)) continue;
       final index = _games.indexWhere(
-        (local) => local.playedAt.isAtSameMomentAs(game.playedAt) ||
-            (game.onlineMatchId != null && local.onlineMatchId == game.onlineMatchId),
+        (local) =>
+            local.playedAt.isAtSameMomentAs(game.playedAt) ||
+            (game.onlineMatchId != null &&
+                local.onlineMatchId == game.onlineMatchId),
       );
       if (index < 0) {
         _games.add(game);
@@ -1131,7 +1149,10 @@ class LocalGameArchive {
       _completedAcademyLessonIds.addAll(academy.whereType<String>());
       _puzzlesSolved = _completedPuzzleIds.length;
       _dailySolved = _completedDailyChallengeIds.length;
-      _dailyStreak = dailyPuzzleStreakFromIds(_completedDailyChallengeIds, DateTime.now());
+      _dailyStreak = dailyPuzzleStreakFromIds(
+        _completedDailyChallengeIds,
+        DateTime.now(),
+      );
       for (final String key in <String>[
         'opening',
         'kingSafety',
@@ -1388,10 +1409,13 @@ class LocalGameArchive {
 List<SavedGameRecord> _decodeArchive(String raw) {
   final seenOnlineRecords = <String>{};
   return (jsonDecode(raw) as List<dynamic>)
-        .whereType<Map<String, dynamic>>()
-        .where((row) => row['mode'] != 'Online' || seenOnlineRecords.add(jsonEncode(row)))
-        .map(SavedGameRecord.fromJson)
-        .toList(growable: false);
+      .whereType<Map<String, dynamic>>()
+      .where(
+        (row) =>
+            row['mode'] != 'Online' || seenOnlineRecords.add(jsonEncode(row)),
+      )
+      .map(SavedGameRecord.fromJson)
+      .toList(growable: false);
 }
 
 String _encodeArchive(List<SavedGameRecord> games) =>

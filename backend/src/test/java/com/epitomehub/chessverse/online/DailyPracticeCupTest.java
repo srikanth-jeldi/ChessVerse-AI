@@ -23,7 +23,8 @@ class DailyPracticeCupTest {
         new ResourceDatabasePopulator(new ClassPathResource(
                 "db/migration/V97__daily_practice_cup.sql"),new ClassPathResource(
                 "db/migration/V98__practice_cup_lobby_and_finish.sql"),new ClassPathResource(
-                "db/migration/V99__practice_cup_reply_delay.sql")).execute(ds);
+                "db/migration/V99__practice_cup_reply_delay.sql"),new ClassPathResource(
+                "db/migration/V100__daily_practice_knockout.sql")).execute(ds);
         var alice=new AuthenticatedPlayer(UUID.randomUUID(),"alice","Alice",null);
         var bob=new AuthenticatedPlayer(UUID.randomUUID(),"bob","Bob",null);
         db.update("insert into player_account values(?),(?)",alice.id(),bob.id());
@@ -48,7 +49,7 @@ class DailyPracticeCupTest {
             db.update("update practice_cup set starts_at=? where id=?",
                     java.sql.Timestamp.from(java.time.Instant.now().plusSeconds(60-elapsed)), cupId);
             var roster=service.standings(cupId,alice.id());
-            assertEquals(elapsed/10,roster.seats().stream().filter(DailyPracticeCup.Seat::isBot).count());
+            assertEquals(0,roster.seats().stream().filter(DailyPracticeCup.Seat::isBot).count());
             assertTrue(roster.games().isEmpty());
         }
         db.update("update practice_cup set starts_at=? where id=?",
@@ -57,7 +58,7 @@ class DailyPracticeCupTest {
                 .filter(DailyPracticeCup.Seat::isBot).toList();
         var lobby=service.join(bob);
         assertEquals(cup.id(),lobby.id());
-        assertEquals(4,lobby.seats().size());
+        assertEquals(2,lobby.seats().size());
         assertTrue(lobby.seats().containsAll(visibleBots));
         assertTrue(lobby.seats().stream().anyMatch(seat -> bob.id().equals(seat.player())));
         db.update("update practice_cup set starts_at=? where id=?",java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(1)),cupId);
@@ -66,8 +67,7 @@ class DailyPracticeCupTest {
         var late=new AuthenticatedPlayer(UUID.randomUUID(),"late","Late",null);
         db.update("insert into player_account values(?)",late.id());
         assertNotEquals(cupId,service.join(late).id());
-        assertEquals(15,cup.games().stream().map(g->Math.min(g.white(),g.black())+":"+
-                Math.max(g.white(),g.black())).distinct().count());
+        assertEquals(4,cup.games().size()); // two opening games and two bye entries
         var game=service.enter(cup.id(),1,alice.id(),null,null);
         assertEquals(0,game.ply());
         mvc.perform(post(api+"/"+cupId+"/boards/1").header("Authorization","Bearer test")
@@ -118,7 +118,7 @@ class DailyPracticeCupTest {
         var first=service.standings(cup.id(),alice.id());
         var again=service.standings(cup.id(),bob.id());
         for(var g:first.games()) {
-            if(g.white()<2 || g.black()<2) continue;
+            if(g.result().equals("BYE") || g.white()<2 || g.black()<2) continue;
             assertTrue(g.started());
             assertTrue(g.moves().split(" ").length<=24);
             var continuation=again.games().get(g.number()-1);
