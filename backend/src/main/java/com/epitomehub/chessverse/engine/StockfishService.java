@@ -11,8 +11,6 @@ import static com.epitomehub.chessverse.engine.EngineController.MoveReviewRespon
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -20,7 +18,10 @@ import java.util.List;
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.concurrent.CompletableFuture;
+import java.util.ArrayDeque;
+import java.util.concurrent.FutureTask;
+import java.util.function.Function;
+import jakarta.annotation.PreDestroy;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
@@ -70,43 +71,16 @@ public class StockfishService implements GamePositionAnalyzer {
         int levelIndex = request.level() - 1;
         int targetElo = ELO_LEVELS.get(levelIndex);
         int moveTimeMs = MOVE_TIMES_MS.get(levelIndex);
-        Process process = startManagedEngine();
-
-        try (BufferedWriter input = new BufferedWriter(new OutputStreamWriter(
-                process.getOutputStream(), StandardCharsets.UTF_8));
-                BufferedReader output = new BufferedReader(new InputStreamReader(
-                        process.getInputStream(), StandardCharsets.UTF_8))) {
-            send(input, "uci");
-            send(input, "setoption name Threads value 1");
-            send(input, "setoption name Hash value 32");
-            send(input, "setoption name UCI_LimitStrength value true");
-            send(input, "setoption name UCI_Elo value " + targetElo);
-            send(input, "isready");
-            send(input, "position fen " + fen);
-            send(input, "go movetime " + moveTimeMs);
-
-            String bestMove = CompletableFuture.supplyAsync(() -> readBestMove(output))
-                    .get(responseTimeout.toMillis(), TimeUnit.MILLISECONDS);
-            if (bestMove == null || bestMove.equals("(none)")) {
-                throw new EngineException(HttpStatus.UNPROCESSABLE_ENTITY, "No legal engine move is available.");
-            }
-            return new BestMoveResponse(
-                    bestMove,
-                    "Stockfish",
-                    request.level(),
-                    targetElo,
-                    moveTimeMs);
-        } catch (TimeoutException exception) {
-            throw new EngineException(HttpStatus.GATEWAY_TIMEOUT, "Stockfish took too long to respond.");
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Stockfish request was interrupted.");
-        } catch (ExecutionException | IOException exception) {
-            throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Stockfish could not calculate a move.");
-        } finally {
-            process.destroyForcibly();
-            engineSlots.release();
+        String bestMove = search(fen, "movetime " + moveTimeMs, targetElo, 1, this::readBestMove);
+        if (bestMove == null || bestMove.equals("(none)")) {
+            throw new EngineException(HttpStatus.UNPROCESSABLE_ENTITY, "No legal engine move is available.");
         }
+        return new BestMoveResponse(
+                bestMove,
+                "Stockfish",
+                request.level(),
+                targetElo,
+                moveTimeMs);
     }
 
     AnalyzeResponse analyze(AnalyzeRequest request) {
@@ -115,48 +89,24 @@ public class StockfishService implements GamePositionAnalyzer {
             throw new EngineException(HttpStatus.BAD_REQUEST, "The supplied chess position is invalid.");
         }
         int depth = ANALYSIS_DEPTHS.get(request.level() - 1);
-        Process process = startManagedEngine();
-        try (BufferedWriter input = new BufferedWriter(new OutputStreamWriter(
-                process.getOutputStream(), StandardCharsets.UTF_8));
-                BufferedReader output = new BufferedReader(new InputStreamReader(
-                        process.getInputStream(), StandardCharsets.UTF_8))) {
-            send(input, "uci");
-            send(input, "setoption name Threads value 1");
-            send(input, "setoption name Hash value 32");
-            send(input, "setoption name MultiPV value 5");
-            send(input, "isready");
-            send(input, "position fen " + fen);
-            send(input, "go depth " + depth);
-            MultiAnalysis analysis = CompletableFuture.supplyAsync(() -> readMultiAnalysis(output))
-                    .get(responseTimeout.toMillis(), TimeUnit.MILLISECONDS);
-            AnalysisLine line = analysis.lines().isEmpty() ? null : analysis.lines().getFirst();
-            if (line == null || line.bestMove() == null || line.bestMove().equals("(none)")) {
-                throw new EngineException(HttpStatus.UNPROCESSABLE_ENTITY, "No legal engine move is available.");
-            }
-            return new AnalyzeResponse(
-                    line.bestMove(),
-                    "Stockfish",
-                    line.evaluationCp(),
-                    line.mateIn(),
-                    line.principalVariation(),
-                    depth,
-                    analysis.lines().stream()
-                            .limit(5)
-                            .map(candidate -> new CandidateLine(
-                                    candidate.bestMove(), candidate.evaluationCp(),
-                                    candidate.mateIn(), candidate.principalVariation()))
-                            .toList());
-        } catch (TimeoutException exception) {
-            throw new EngineException(HttpStatus.GATEWAY_TIMEOUT, "Stockfish analysis took too long.");
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Stockfish analysis was interrupted.");
-        } catch (ExecutionException | IOException exception) {
-            throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Stockfish could not analyze the position.");
-        } finally {
-            process.destroyForcibly();
-            engineSlots.release();
+        MultiAnalysis analysis = search(fen, "depth " + depth, null, 5, this::readMultiAnalysis);
+        AnalysisLine line = analysis.lines().isEmpty() ? null : analysis.lines().getFirst();
+        if (line == null || line.bestMove() == null || line.bestMove().equals("(none)")) {
+            throw new EngineException(HttpStatus.UNPROCESSABLE_ENTITY, "No legal engine move is available.");
         }
+        return new AnalyzeResponse(
+                line.bestMove(),
+                "Stockfish",
+                line.evaluationCp(),
+                line.mateIn(),
+                line.principalVariation(),
+                depth,
+                analysis.lines().stream()
+                        .limit(5)
+                        .map(candidate -> new CandidateLine(
+                                candidate.bestMove(), candidate.evaluationCp(),
+                                candidate.mateIn(), candidate.principalVariation()))
+                        .toList());
     }
 
     MoveReviewResponse reviewMove(MoveReviewRequest request) {
@@ -288,30 +238,8 @@ public class StockfishService implements GamePositionAnalyzer {
     }
 
     private AnalysisLine analyzeLine(String fen, int depth, List<String> moves) {
-        Process process = startManagedEngine();
-        try (BufferedWriter input = new BufferedWriter(new OutputStreamWriter(
-                process.getOutputStream(), StandardCharsets.UTF_8));
-                BufferedReader output = new BufferedReader(new InputStreamReader(
-                        process.getInputStream(), StandardCharsets.UTF_8))) {
-            send(input, "uci");
-            send(input, "setoption name Threads value 1");
-            send(input, "setoption name Hash value 32");
-            send(input, "isready");
-            send(input, "position fen " + fen + (moves.isEmpty() ? "" : " moves " + String.join(" ", moves)));
-            send(input, "go depth " + depth);
-            return CompletableFuture.supplyAsync(() -> readAnalysis(output))
-                    .get(responseTimeout.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException exception) {
-            throw new EngineException(HttpStatus.GATEWAY_TIMEOUT, "Stockfish move review took too long.");
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Stockfish move review was interrupted.");
-        } catch (ExecutionException | IOException exception) {
-            throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Stockfish could not review the move.");
-        } finally {
-            process.destroyForcibly();
-            engineSlots.release();
-        }
+        String position = fen + (moves.isEmpty() ? "" : " moves " + String.join(" ", moves));
+        return search(position, "depth " + depth, null, 1, this::readAnalysis);
     }
 
     static String classifyMove(boolean bestMove, int centipawnLoss) {
@@ -457,7 +385,54 @@ public class StockfishService implements GamePositionAnalyzer {
         return new AnalysisLine(null, evaluationCp, mateIn, pv);
     }
 
-    private Process startManagedEngine() {
+    // A slot leases one process exclusively through the final bestmove.
+    private final ArrayDeque<Worker> idle = new ArrayDeque<>();
+    private boolean closing;
+
+    private static final class Worker {
+        final Process process;
+        final BufferedWriter input;
+        final BufferedReader output;
+        boolean initialized;
+
+        Worker(Process p) {
+            process = p;
+            input = p.outputWriter(StandardCharsets.UTF_8);
+            output = p.inputReader(StandardCharsets.UTF_8);
+        }
+
+        void expect(String marker) throws IOException {
+            String line;
+            while ((line = output.readLine()) != null) {
+                if (line.trim().equals(marker)) return;
+            }
+            throw new IOException("Stockfish exited before " + marker);
+        }
+    }
+
+    private synchronized Worker borrow() {
+        if (closing) throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Engine shutting down.");
+        while (!idle.isEmpty()) {
+            Worker worker = idle.removeFirst();
+            if (worker.process.isAlive()) return worker;
+        }
+        return new Worker(startEngine());
+    }
+
+    private synchronized void recycle(Worker worker) {
+        if (closing || !worker.process.isAlive()) worker.process.destroyForcibly();
+        else idle.addFirst(worker);
+    }
+
+    @PreDestroy
+    synchronized void shutdown() {
+        closing = true;
+        idle.forEach(worker -> worker.process.destroyForcibly());
+        idle.clear();
+    }
+
+    private <T> T search(String position, String limit, Integer elo, int variations,
+                         Function<BufferedReader, T> reader) {
         try {
             if (!engineSlots.tryAcquire(responseTimeout.toMillis(), TimeUnit.MILLISECONDS)) {
                 throw new EngineException(
@@ -470,11 +445,48 @@ public class StockfishService implements GamePositionAnalyzer {
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "The analysis request was interrupted while waiting for the engine.");
         }
+        Worker worker = null;
         try {
-            return startEngine();
-        } catch (RuntimeException exception) {
+            Worker lease = borrow();
+            worker = lease;
+            FutureTask<T> job = new FutureTask<>(() -> {
+                BufferedWriter input = lease.input;
+                if (!lease.initialized) {
+                    send(input, "uci");
+                    lease.expect("uciok");
+                    send(input, "setoption name Threads value 1");
+                    send(input, "setoption name Hash value 32");
+                    lease.initialized = true;
+                }
+                send(input, "setoption name MultiPV value " + variations);
+                send(input, "setoption name UCI_LimitStrength value " + (elo != null));
+                if (elo != null) send(input, "setoption name UCI_Elo value " + elo);
+                send(input, "ucinewgame");
+                send(input, "isready");
+                lease.expect("readyok");
+                send(input, "position fen " + position);
+                send(input, "go " + limit);
+                return reader.apply(lease.output);
+            });
+            Thread.startVirtualThread(job);
+            T result = job.get(responseTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            if (result != null && (!(result instanceof AnalysisLine line) || line.bestMove() != null)
+                    && (!(result instanceof MultiAnalysis multi) || !multi.lines().isEmpty())) {
+                recycle(lease);
+                worker = null;
+            }
+            return result;
+        } catch (TimeoutException exception) {
+            throw new EngineException(HttpStatus.GATEWAY_TIMEOUT, "Stockfish took too long to respond.");
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Stockfish request was interrupted.");
+        } catch (ExecutionException exception) {
+            throw new EngineException(HttpStatus.SERVICE_UNAVAILABLE, "Stockfish could not complete the search.");
+        } finally {
+            // Killing first unblocks readLine even on a hung engine. Never pool a partial response.
+            if (worker != null) worker.process.destroyForcibly();
             engineSlots.release();
-            throw exception;
         }
     }
 
@@ -522,7 +534,8 @@ public class StockfishService implements GamePositionAnalyzer {
         } catch (IOException | NumberFormatException ignored) {
             // The caller converts missing analysis into a service error.
         }
-        if (lines.isEmpty() && bestMove != null) {
+        if (bestMove == null) return new MultiAnalysis(List.of());
+        if (lines.isEmpty()) {
             lines.put(1, new AnalysisLine(bestMove, 0, null, List.of(bestMove)));
         }
         return new MultiAnalysis(List.copyOf(lines.values()));
