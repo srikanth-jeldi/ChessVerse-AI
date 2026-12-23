@@ -1,0 +1,4 @@
+<en-GB>
+Improved online match connections and reconnection reliability.
+Handled Android audio playback interruptions more safely.
+</en-GB>

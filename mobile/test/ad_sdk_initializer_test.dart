@@ -43,6 +43,15 @@ void main() {
     },
   );
 
+  test('a previously suppressed environment can retry', () async {
+    messenger.setMockMethodCallHandler(environment, (_) async => true);
+    expect(await AdSdkInitializer.ensureReady(), isFalse);
+    expect(adCalls, 0);
+    messenger.setMockMethodCallHandler(environment, (_) async => false);
+    expect(await AdSdkInitializer.ensureReady(), isTrue);
+    expect(adCalls, greaterThan(0));
+  });
+
   test('physical non-test device can initialize ads', () async {
     messenger.setMockMethodCallHandler(environment, (_) async => false);
     expect(await AdSdkInitializer.ensureReady(), isTrue);

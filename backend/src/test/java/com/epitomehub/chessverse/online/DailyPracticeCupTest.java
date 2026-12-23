@@ -66,7 +66,25 @@ class DailyPracticeCupTest {
         assertEquals(4,cup.seats().stream().filter(DailyPracticeCup.Seat::isBot).count());
         var late=new AuthenticatedPlayer(UUID.randomUUID(),"late","Late",null);
         db.update("insert into player_account values(?)",late.id());
-        assertNotEquals(cupId,service.join(late).id());
+        UUID soloId=service.join(late).id();
+        assertNotEquals(cupId,soloId);
+        db.update("update practice_cup set starts_at=? where id=?",
+                java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(1)),soloId);
+        // Only a solo entrant faces a bot on board one.
+        var next=service.enter(soloId,1,late.id(),"e2e4",0);
+        assertEquals(1,next.ply());
+        var due=db.queryForObject("select bot_reply_at from practice_cup_game where cup_id=? and board_no=1",
+                java.sql.Timestamp.class,soloId);
+        assertTrue(due.toInstant().isAfter(java.time.Instant.now()));
+        assertEquals(next.fen(),service.enter(soloId,1,late.id(),null,null).fen());
+        assertEquals(due,db.queryForObject("select bot_reply_at from practice_cup_game where cup_id=? and board_no=1",
+                java.sql.Timestamp.class,soloId));
+        db.update("update practice_cup_game set bot_reply_at=? where cup_id=? and board_no=1",
+                java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(1)),soloId);
+        next=service.enter(soloId,1,late.id(),null,null);
+        assertEquals(2,next.ply());
+        assertThrows(OnlineMatchException.class,()->service.enter(soloId,1,late.id(),"e2e4",0));
+        assertEquals(next.fen(),service.enter(soloId,1,late.id(),null,null).fen());
         assertEquals(4,cup.games().size()); // two opening games and two bye entries
         var game=service.enter(cup.id(),1,alice.id(),null,null);
         assertEquals(0,game.ply());
@@ -74,71 +92,55 @@ class DailyPracticeCupTest {
                 .contentType("application/json").content("{}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.cup.seats[5].bot").value(true))
                 .andExpect(jsonPath("$.legal").isArray()).andExpect(jsonPath("$.ply").value(0));
-        var next=service.enter(cup.id(),1,alice.id(),"e2e4",0);
-        assertEquals(1,next.ply());
-        var due=db.queryForObject("select bot_reply_at from practice_cup_game where cup_id=? and board_no=1",
-                java.sql.Timestamp.class,cupId);
-        assertTrue(due.toInstant().isAfter(java.time.Instant.now()));
-        assertEquals(next.fen(),service.enter(cupId,1,alice.id(),null,null).fen());
-        assertEquals(due,db.queryForObject("select bot_reply_at from practice_cup_game where cup_id=? and board_no=1",
-                java.sql.Timestamp.class,cupId));
-        db.update("update practice_cup_game set bot_reply_at=? where cup_id=? and board_no=1",
-                java.sql.Timestamp.from(java.time.Instant.now().minusSeconds(1)),cupId);
-        next=service.enter(cupId,1,alice.id(),null,null);
-        assertEquals(2,next.ply());
-        assertThrows(OnlineMatchException.class,()->service.enter(cupId,1,alice.id(),"e2e4",0));
-        assertEquals(next.fen(),service.enter(cup.id(),1,alice.id(),null,null).fen());
-        var joined=service.join(bob);
-        assertEquals(cup.id(),joined.id());
-        assertEquals(1,joined.mySeat());
-        var controller = new DailyPracticeCupController(auth, service);
-        org.mockito.Mockito.when(auth.requireBearer("Bearer second")).thenReturn(bob);
-        assertEquals("", controller.standings("Bearer second", cupId).games().stream()
-                .filter(g -> g.number() == 1).findFirst().orElseThrow().moves());
-        assertTrue(controller.standings("Bearer test", cupId).games().stream()
-                .filter(g -> g.number() == 1).findFirst().orElseThrow().moves().startsWith("e2e4"));
-        assertTrue(joined.seats().get(5).isBot());
-        assertThrows(OnlineMatchException.class,()->service.enter(cupId,1,bob.id(),null,null));
-        assertEquals(cup.id(),service.join(alice).id());
-        var shared=cup.games().stream().filter(g -> (g.white()==0 && g.black()==1)
-                || (g.white()==1 && g.black()==0)).findFirst().orElseThrow();
-        UUID white=shared.white()==0?alice.id():bob.id();
-        UUID black=shared.black()==0?alice.id():bob.id();
-        var waiting=service.enter(cup.id(),shared.number(),white,"e2e4",0);
+
+        var waiting=service.enter(cupId,1,alice.id(),"e2e4",0);
         assertEquals(1,waiting.ply());
-        assertThrows(OnlineMatchException.class,()->service.enter(cupId,shared.number(),white,"e7e5",1));
-        assertEquals(2,service.enter(cup.id(),shared.number(),black,"e7e5",1).ply());
-        db.update("update practice_cup_game set result='1/2-1/2',started=true where cup_id=? and 0 in (white_seat,black_seat)",cupId);
-        UUID nextCup=service.join(alice).id();
-        assertNotEquals(cupId,nextCup);
+        assertNull(db.queryForObject("select bot_reply_at from practice_cup_game where cup_id=? and board_no=1",
+                java.sql.Timestamp.class,cupId));
+        assertThrows(OnlineMatchException.class,()->service.enter(cupId,1,alice.id(),"e7e5",1));
+        assertThrows(OnlineMatchException.class,()->service.enter(cupId,2,bob.id(),null,null));
         assertEquals(cupId,service.join(bob).id());
-        // Once human games are settled, the remaining AI pairs play legal
-        // chess in bounded batches and the next refresh resumes their moves.
-        db.update("update practice_cup_game set result='1/2-1/2',started=true where cup_id=? and (white_seat in (0,1) or black_seat in (0,1))",cup.id());
-        var first=service.standings(cup.id(),alice.id());
-        var again=service.standings(cup.id(),bob.id());
-        for(var g:first.games()) {
-            if(g.result().equals("BYE") || g.white()<2 || g.black()<2) continue;
-            assertTrue(g.started());
-            assertTrue(g.moves().split(" ").length<=24);
-            var continuation=again.games().get(g.number()-1);
-            assertTrue(continuation.moves().startsWith(g.moves()));
-            var board=new com.github.bhlangonijr.chesslib.Board();
-            for(var move:continuation.moves().split(" ")) DailyPracticeCup.apply(board,move);
-            assertEquals(DailyPracticeCup.result(board),continuation.result());
-        }
+        var controller=new DailyPracticeCupController(auth,service);
+        when(auth.requireBearer("Bearer second")).thenReturn(bob);
+        var visible=controller.standings("Bearer second",cupId);
+        assertEquals("e2e4",visible.games().getFirst().moves());
+        assertEquals("",visible.games().get(1).moves());
+        assertEquals(2,service.enter(cupId,1,bob.id(),"e7e5",1).ply());
+
+        var opening=cup.games().get(1);
+        assertTrue(opening.started());
+        assertTrue(opening.moves().split(" ").length<=24);
+        var continued=service.standings(cupId,alice.id()).games().get(1);
+        assertTrue(continued.moves().startsWith(opening.moves()));
+        var board=new com.github.bhlangonijr.chesslib.Board();
+        for(var move:continued.moves().split(" ")) DailyPracticeCup.apply(board,move);
+        assertEquals(DailyPracticeCup.result(board),continued.result());
+
+        // Resolve the opening round with a draw and check the reversed replay.
+        db.update("update practice_cup_game set result=case when board_no=1 then '1/2-1/2' else '1-0' end where cup_id=? and result<>'BYE'",cupId);
+        var replay=service.standings(cupId,alice.id()).games().getLast();
+        assertEquals(1,replay.round());
+        assertEquals(1,replay.white());
+        assertEquals(0,replay.black());
+        assertEquals("*",replay.result());
+        db.update("update practice_cup_game set result='0-1' where cup_id=? and board_no=?",cupId,replay.number());
+        var semis=service.standings(cupId,alice.id()).games().stream().filter(g->g.round()==2).toList();
+        assertEquals(2,semis.size());
+        assertEquals(0,semis.getFirst().white());
         assertTrue(service.recentWinners().isEmpty());
-        // Force a completed fixture with a human and a bot sharing the lead.
-        db.update("update practice_cup_game set result=case when white_seat in (0,5) and black_seat not in (0,5) then '1-0' when black_seat in (0,5) and white_seat not in (0,5) then '0-1' else '1/2-1/2' end where cup_id=?",cupId);
+        db.update("update practice_cup_game set result='1-0' where cup_id=? and round_no=2",cupId);
+        var last=service.standings(cupId,alice.id()).games().getLast();
+        assertEquals(3,last.round());
+        assertEquals(0,last.white());
+        db.update("update practice_cup_game set result='1-0' where cup_id=? and round_no=3",cupId);
         service.finishReadyCups();
         var winners=service.recentWinners();
-        assertEquals(2,winners.size());
-        assertTrue(winners.stream().anyMatch(w->w.bot()));
-        assertTrue(winners.stream().anyMatch(w->w.name().equals("Alice")));
-        var replay=service.join(alice);
-        assertEquals(nextCup,replay.id());
-        assertEquals(replay.id(),service.join(alice).id());
-        assertEquals(replay.id(),service.join(bob).id());
+        assertEquals(1,winners.size());
+        assertEquals("Alice",winners.getFirst().name());
+        UUID nextCup=service.join(alice).id();
+        assertNotEquals(cupId,nextCup);
+        assertEquals(nextCup,service.join(alice).id());
+        assertEquals(nextCup,service.join(bob).id());
         assertEquals(winners,service.recentWinners());
     }
 }
