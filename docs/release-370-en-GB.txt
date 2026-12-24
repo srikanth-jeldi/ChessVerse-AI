@@ -1,0 +1,3 @@
+<en-GB>
+Fixed an issue that could delay notifications for new guests. ChessVerseAI now registers for push notifications as soon as you sign in, without needing to restart the app.
+</en-GB>

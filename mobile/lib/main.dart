@@ -710,11 +710,8 @@ class _SplashGateState extends State<SplashGate> {
     unawaited(_resumeCloudAnalysisJobs(restoredSession.token));
     _startOnlinePresence(restoredSession.token);
     unawaited(_refreshCoinBalance(restoredSession.token));
-    _startNotificationPolling(restoredSession.token);
+    _startSessionNotifications(restoredSession.token);
     _startSessionValidation(restoredSession.token);
-    unawaited(
-      FirebasePushService.instance.configureForSession(restoredSession.token),
-    );
   }
 
   Future<void> _resumeCloudAnalysisJobs(String token) async {
@@ -1060,9 +1057,10 @@ class _SplashGateState extends State<SplashGate> {
     await _refreshCoinBalance(session.token);
   }
 
-  void _startNotificationPolling(String token) {
+  void _startSessionNotifications(String token) {
     _stopNotificationPolling();
     _notificationPollingToken = token;
+    unawaited(FirebasePushService.instance.configureForSession(token));
     unawaited(_pollNotifications(token, initial: true));
     _notificationTimer = Timer.periodic(
       const Duration(seconds: 4),
@@ -1458,7 +1456,7 @@ class _SplashGateState extends State<SplashGate> {
               _startOnlinePresence(result.token!);
               _startSessionValidation(result.token!);
               unawaited(_refreshCoinBalance(result.token!));
-              _startNotificationPolling(result.token!);
+              _startSessionNotifications(result.token!);
             }
           },
         ),
@@ -2988,7 +2986,7 @@ class _SplashGateState extends State<SplashGate> {
     _enableCloudSync(token);
     _startOnlinePresence(token);
     _startSessionValidation(token);
-    _startNotificationPolling(token);
+    _startSessionNotifications(token);
     unawaited(_syncCloudProgress(token));
     unawaited(_refreshCoinBalance(token));
     try {

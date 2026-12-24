@@ -221,26 +221,50 @@ class FirebasePushService {
     if (kIsWeb) return;
     _authToken = authToken;
     try {
+      // A first login can finish before deferred Firebase startup.
+      await FirebaseBootstrap.ensureReady();
+      if (_authToken != authToken) return;
       final FirebaseMessaging messaging = FirebaseMessaging.instance;
       await messaging.requestPermission(alert: true, badge: true, sound: true);
-      final String? token = await messaging.getToken();
-      if (token != null && token.isNotEmpty) await _register(token);
-      await _tokenRefresh?.cancel();
-      _tokenRefresh = messaging.onTokenRefresh.listen(
-        (token) => unawaited(_register(token)),
+      if (_authToken != authToken) return;
+      _tokenRefresh ??= messaging.onTokenRefresh.listen(
+        (token) => unawaited(_registerCurrentToken(token)),
+        onError: (Object _) {},
       );
+      for (final seconds in [0, 2, 8]) {
+        if (seconds > 0) await Future<void>.delayed(Duration(seconds: seconds));
+        if (_authToken != authToken) return;
+        try {
+          final token = await messaging.getToken();
+          if (token == null || token.isEmpty) continue;
+          await _register(authToken, token);
+          return;
+        } on Object {
+          // Token provisioning or the first network request can fail transiently.
+        }
+      }
     } on Object {
       // Persistent in-app notifications remain available when FCM is offline.
     }
   }
 
-  Future<void> _register(String pushToken) async {
-    final String? authToken = _authToken;
-    if (authToken == null) return;
+  Future<void> _registerCurrentToken(String pushToken) async {
+    final authToken = _authToken;
+    if (authToken == null || pushToken.isEmpty) return;
+    try {
+      await _register(authToken, pushToken);
+    } on Object {
+      // A failed refresh must not escape the stream listener.
+    }
+  }
+
+  Future<void> _register(String authToken, String pushToken) async {
     const AuthSessionStore store = AuthSessionStore();
+    final id = await store.installationId();
+    if (_authToken != authToken) return;
     await const NotificationApi().registerDevice(
       authToken,
-      installationId: await store.installationId(),
+      installationId: id,
       token: pushToken,
       platform: Platform.isIOS ? 'ios' : 'android',
     );
@@ -249,14 +273,17 @@ class FirebasePushService {
   Future<void> unregister(String authToken) async {
     if (kIsWeb) return;
     try {
+      if (_authToken == authToken) {
+        _authToken = null;
+        final subscription = _tokenRefresh;
+        _tokenRefresh = null;
+        await subscription?.cancel();
+      }
       const AuthSessionStore store = AuthSessionStore();
       await const NotificationApi().unregisterDevice(
         authToken,
         await store.installationId(),
       );
-      _authToken = null;
-      await _tokenRefresh?.cancel();
-      _tokenRefresh = null;
     } on Object {
       // Logout remains available if the network is offline.
     }
