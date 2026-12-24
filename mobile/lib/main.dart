@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart' as foundation
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 
+import 'core/android_route_guard.dart';
 import 'core/theme/app_colors.dart';
 import 'core/theme/app_theme.dart';
 
@@ -224,6 +225,10 @@ Future<void> main() async {
     }
   }
   AppConfig.validate();
+  if (_androidStartup) {
+    // Register for the application lifetime, before WidgetsApp's observer.
+    WidgetsBinding.instance.addObserver(AndroidRouteGuard());
+  }
   runApp(const ChessVerseApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(_configureSystemUiAfterFirstFrame());

@@ -1,0 +1,3 @@
+<en-GB>
+Fixed an Android crash that could occur when an unexpected link opened while you were playing. You can now stay in your current game and use Back as usual.
+</en-GB>
