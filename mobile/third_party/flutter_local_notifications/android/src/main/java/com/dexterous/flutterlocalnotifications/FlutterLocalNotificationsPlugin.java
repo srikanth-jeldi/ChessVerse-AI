@@ -215,9 +215,11 @@ public class FlutterLocalNotificationsPlugin
   private static final String INPUT = "input";
   private static final String NOTIFICATION_RESPONSE_TYPE = "notificationResponseType";
   static String NOTIFICATION_DETAILS = "notificationDetails";
-  static Gson gson;
+  static volatile Gson gson;
   private MethodChannel channel;
-  private final ExecutorService cancellationExecutor = Executors.newSingleThreadExecutor();
+  // All engines share one queue so alarm writes cannot race batch cancellation.
+  private static final ExecutorService alarmExecutor =
+      Executors.newSingleThreadExecutor(r -> new Thread(r, "ChessVerse-Alarms"));
   private final Handler mainHandler = new Handler(Looper.getMainLooper());
   private Context applicationContext;
   private Activity mainActivity;
@@ -1470,6 +1472,10 @@ public class FlutterLocalNotificationsPlugin
   @Override
   public void onDetachedFromActivity() {
     this.mainActivity = null;
+    if (permissionRequestProgress == PermissionRequestProgress.RequestingNotificationPermission) {
+      permissionRequestProgress = PermissionRequestProgress.None;
+      callback.fail("Activity detached during notification permission request");
+    }
   }
 
   @Override
@@ -1688,17 +1694,18 @@ public class FlutterLocalNotificationsPlugin
       result.success(null);
       return;
     }
-    cancellationExecutor.execute(() -> {
+    final Context context = applicationContext;
+    alarmExecutor.execute(() -> {
       try {
-        Intent intent = new Intent(applicationContext, ScheduledNotificationReceiver.class);
-        AlarmManager alarmManager = getAlarmManager(applicationContext);
-        NotificationManagerCompat notificationManager = getNotificationManager(applicationContext);
+        Intent intent = new Intent(context, ScheduledNotificationReceiver.class);
+        AlarmManager alarmManager = getAlarmManager(context);
+        NotificationManagerCompat notificationManager = getNotificationManager(context);
         for (Integer id : ids) {
-          PendingIntent pendingIntent = getBroadcastPendingIntent(applicationContext, id, intent);
+          PendingIntent pendingIntent = getBroadcastPendingIntent(context, id, intent);
           alarmManager.cancel(pendingIntent);
           notificationManager.cancel(id);
         }
-        removeNotificationsFromCache(applicationContext, ids);
+        removeNotificationsFromCache(context, ids);
         mainHandler.post(() -> result.success(null));
       } catch (Throwable error) {
         mainHandler.post(() -> result.error(
@@ -1721,18 +1728,24 @@ public class FlutterLocalNotificationsPlugin
 
   private void zonedSchedule(MethodCall call, Result result) {
     NotificationDetails notificationDetails = extractNotificationDetails(result, call.arguments());
-    if (notificationDetails != null) {
-      if (notificationDetails.matchDateTimeComponents != null) {
-        notificationDetails.scheduledDateTime =
-            getNextFireDateMatchingDateTimeComponents(notificationDetails);
-      }
+    if (notificationDetails == null) return;
+    // Capture the application context before detachment. Binder calls and
+    // full alarm-cache JSON updates must never run on the platform looper.
+    final Context context = applicationContext;
+    alarmExecutor.execute(() -> {
       try {
-        zonedScheduleNotification(applicationContext, notificationDetails, true);
-        result.success(null);
+        if (notificationDetails.matchDateTimeComponents != null) {
+          notificationDetails.scheduledDateTime =
+              getNextFireDateMatchingDateTimeComponents(notificationDetails);
+        }
+        zonedScheduleNotification(context, notificationDetails, true);
+        mainHandler.post(() -> result.success(null));
       } catch (PluginException e) {
-        result.error(e.code, e.getMessage(), null);
+        mainHandler.post(() -> result.error(e.code, e.getMessage(), null));
+      } catch (RuntimeException e) {
+        mainHandler.post(() -> result.error("schedule_failed", e.getMessage(), null));
       }
-    }
+    });
   }
 
   private void show(MethodCall call, Result result) {
@@ -1942,6 +1955,10 @@ public class FlutterLocalNotificationsPlugin
   }
 
   public void requestNotificationsPermission(@NonNull PermissionRequestListener callback) {
+    if (mainActivity == null || mainActivity.isFinishing() || mainActivity.isDestroyed()) {
+      callback.fail("Notification permission requires an active activity");
+      return;
+    }
     if (permissionRequestProgress != PermissionRequestProgress.None) {
       callback.fail(PERMISSION_REQUEST_IN_PROGRESS_ERROR_MESSAGE);
       return;
@@ -1957,8 +1974,13 @@ public class FlutterLocalNotificationsPlugin
 
       if (!permissionGranted) {
         permissionRequestProgress = PermissionRequestProgress.RequestingNotificationPermission;
-        ActivityCompat.requestPermissions(
-            mainActivity, new String[] {permission}, NOTIFICATION_PERMISSION_REQUEST_CODE);
+        try {
+          ActivityCompat.requestPermissions(
+              mainActivity, new String[] {permission}, NOTIFICATION_PERMISSION_REQUEST_CODE);
+        } catch (RuntimeException error) {
+          permissionRequestProgress = PermissionRequestProgress.None;
+          callback.fail("Unable to launch notification permission request");
+        }
       } else {
         this.callback.complete(true);
         permissionRequestProgress = PermissionRequestProgress.None;

@@ -6,6 +6,10 @@ import android.os.Build
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.webkit.WebView
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewStartUpConfig
+import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
@@ -65,6 +69,38 @@ class MainActivity : FlutterActivity() {
         }
         selectedRenderMode = mode.name
         return mode
+    }
+
+    // Called only on the ad-environment background queue, after suppression
+    // checks. Do not race MobileAds.initialize against provider class loading.
+    @androidx.annotation.OptIn(WebViewCompat.ExperimentalAsyncStartUp::class)
+    private fun prepareAdWebView(result: MethodChannel.Result) {
+        val completed = AtomicBoolean()
+        fun finish() {
+            if (completed.compareAndSet(false, true)) result.success(false)
+        }
+        // A missing/disabled provider must not crash the worker. Dart bounds
+        // the wait and checks foreground state again before starting ads.
+        val executor = Executor { task ->
+            java.util.concurrent.ForkJoinPool.commonPool().execute {
+                try {
+                    task.run()
+                } catch (_: RuntimeException) {
+                    finish()
+                } catch (_: LinkageError) {
+                    finish()
+                }
+            }
+        }
+        try {
+            val config = WebViewStartUpConfig.Builder(executor)
+                .setShouldRunUiThreadStartUpTasks(false).build()
+            WebViewCompat.startUpWebView(applicationContext, config) { finish() }
+        } catch (_: RuntimeException) {
+            finish()
+        } catch (_: LinkageError) {
+            finish()
+        }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -141,7 +177,11 @@ class MainActivity : FlutterActivity() {
                         Build.HARDWARE == "ranchu" ||
                         Build.PRODUCT.startsWith("sdk_gphone") ||
                         Build.PRODUCT.startsWith("sdk_google_phone")
-                    result.success(testLab || emulator)
+                    if (testLab || emulator) {
+                        result.success(true)
+                    } else {
+                        prepareAdWebView(result)
+                    }
                 } catch (_: Exception) {
                     result.error("AD_ENVIRONMENT_UNAVAILABLE", "Unable to check ad test environment", null)
                 }

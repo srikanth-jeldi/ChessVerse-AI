@@ -1959,7 +1959,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                       ),
                     ),
                   ),
-                  Expanded(child: arenaBoard),
+                  Expanded(child: RepaintBoundary(child: arenaBoard)),
                 ],
               );
               final content = studioCoach;

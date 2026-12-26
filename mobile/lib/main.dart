@@ -204,7 +204,11 @@ Future<void> _initializeAfterFirstFrame() async {
         }
       });
   await Future.wait<void>(backgroundTasks);
-  unawaited(_restoreDailyReminder());
+  try {
+    await _restoreDailyReminder();
+  } on Object catch (error, stack) {
+    await AppDiagnostics.recordError(error, stack, reason: 'Reminder restore failed');
+  }
 }
 
 Future<void> main() async {
@@ -427,6 +431,7 @@ class _SplashGateState extends State<SplashGate> {
   late final bool _forceFreshWebLogin;
   Timer? _presenceTimer;
   Timer? _notificationTimer;
+  Object? _activeInboxPoll;
   String? _notificationPollingToken;
   Timer? _sessionValidationTimer;
   bool _sessionValidationInFlight = false;
@@ -557,13 +562,30 @@ class _SplashGateState extends State<SplashGate> {
       }
     }
 
+    // Start independent reads together but never activate an identity or
+    // expose login until archive hydration has finished or timed out.
+    StoredAuthSession? androidSession;
+    Future<void> readAndroidSession() async {
+      milestone('session_read');
+      androidSession = await _sessionStore.readForStartup()
+          .timeout(const Duration(seconds: 6));
+      milestone('session_read_done');
+    }
+
     milestone('archive_wait');
     // LocalGameArchive starts after the first frame. Bound the wait so a slow
     // device/keystore can never leave the app permanently on its loader.
     try {
-      await _localArchiveReady.future.timeout(const Duration(seconds: 6));
+      await Future.wait<void>([
+        _localArchiveReady.future.timeout(
+          const Duration(seconds: 6),
+          onTimeout: () {},
+        ),
+        if (_androidStartup && !forceFreshLogin) readAndroidSession(),
+      ]);
     } on TimeoutException {
-      // Continue with authentication; archive operations can recover later.
+      if (mounted) setState(() => _stage = _RootStage.onboarding);
+      return;
     }
     if (forceFreshLogin) {
       try {
@@ -579,9 +601,13 @@ class _SplashGateState extends State<SplashGate> {
 
     StoredAuthSession? session;
     try {
-      milestone('session_read');
-      session = await _sessionStore.read(allowRefresh: true)
-          .timeout(const Duration(seconds: 6));
+      if (_androidStartup) {
+        session = androidSession;
+      } else {
+        milestone('session_read');
+        session = await _sessionStore.read(allowRefresh: true)
+            .timeout(const Duration(seconds: 6));
+      }
     } on TimeoutException {
       // A slow read does not establish that the saved session is invalid.
       if (mounted) setState(() => _stage = _RootStage.onboarding);
@@ -1071,13 +1097,16 @@ class _SplashGateState extends State<SplashGate> {
   Future<void> _pollNotifications(String token, {bool initial = false}) async {
     if (!mounted ||
         _stage != _RootStage.home ||
+        _activeInboxPoll != null ||
         token != _notificationPollingToken) {
       return;
     }
+    final poll = _activeInboxPoll = Object();
     try {
       final NotificationInboxDto inbox = await const NotificationApi().load(
         token,
       );
+      if (!mounted || _activeInboxPoll != poll) return;
       final List<PlayerNotificationDto> fresh = inbox.notifications
           .where(
             (value) => !value.read && !_seenNotificationIds.contains(value.id),
@@ -1086,6 +1115,7 @@ class _SplashGateState extends State<SplashGate> {
       _seenNotificationIds.addAll(inbox.notifications.map((value) => value.id));
       if (initial) return;
       for (final PlayerNotificationDto value in fresh.take(3)) {
+        if (!mounted || _activeInboxPoll != poll) return;
         await DailyReminderService.instance.showRealtime(
           value.id.hashCode & 0x7fffffff,
           value.title,
@@ -1096,6 +1126,10 @@ class _SplashGateState extends State<SplashGate> {
       }
     } on NotificationException {
       // The persistent inbox will catch up after connectivity is restored.
+    } on Object catch (error, stack) {
+      await AppDiagnostics.recordError(error, stack, reason: 'Inbox refresh failed');
+    } finally {
+      if (_activeInboxPoll == poll) _activeInboxPoll = null;
     }
   }
 
@@ -1103,6 +1137,7 @@ class _SplashGateState extends State<SplashGate> {
     _notificationTimer?.cancel();
     _notificationTimer = null;
     _notificationPollingToken = null;
+    _activeInboxPoll = null;
     NotificationBadgeState.unread.value = 0;
   }
 

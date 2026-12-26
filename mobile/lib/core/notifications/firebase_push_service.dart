@@ -225,7 +225,16 @@ class FirebasePushService {
       await FirebaseBootstrap.ensureReady();
       if (_authToken != authToken) return;
       final FirebaseMessaging messaging = FirebaseMessaging.instance;
-      await messaging.requestPermission(alert: true, badge: true, sound: true);
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        try {
+          await DailyReminderService.instance.requestAndroidPermission();
+        } on Object {
+          // Notification display permission is independent of FCM registration.
+          // Keep provisioning the token even if the activity detached.
+        }
+      } else {
+        await messaging.requestPermission(alert: true, badge: true, sound: true);
+      }
       if (_authToken != authToken) return;
       _tokenRefresh ??= messaging.onTokenRefresh.listen(
         (token) => unawaited(_registerCurrentToken(token)),
