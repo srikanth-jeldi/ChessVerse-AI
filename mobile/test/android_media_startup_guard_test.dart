@@ -3,6 +3,18 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('ad preflight includes asynchronous WebView UI startup', () {
+    final activity = File(
+      'android/app/src/main/kotlin/com/epitomehub/chessverse/MainActivity.kt',
+    ).readAsStringSync();
+    expect(activity, contains('.setShouldRunUiThreadStartUpTasks(true)'));
+    expect(
+      activity,
+      contains('WebViewCompat.startUpWebView(applicationContext, config)'),
+    );
+    expect(activity, contains('if (testLab || emulator)'));
+  });
+
   const base =
       'third_party/audioplayers_android/android/src/main/kotlin/'
       'xyz/luan/audioplayers';

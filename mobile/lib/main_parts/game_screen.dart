@@ -1578,7 +1578,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 ? _buildCompletedChallengeActions()
                 : _buildCompletedGameActions())
           : null,
-      body: DecoratedBox(
+      body: _GameBackdrop(
         decoration: BoxDecoration(
           color: const Color(0xFF193128),
           image: DecorationImage(
@@ -1968,7 +1968,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                   Expanded(child: RepaintBoundary(child: arenaBoard)),
                 ],
               );
-              final content = studioCoach;
+              final content = RepaintBoundary(child: studioCoach);
               final boundedCoach =
                   _gameMode == GameMode.local || _gameMode == GameMode.online;
               final detail = Column(
@@ -2013,7 +2013,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: <Widget>[
-                    if (!ZokoPreview.enabled) portraitHeader,
+                    if (!ZokoPreview.enabled) RepaintBoundary(child: portraitHeader),
                     const SizedBox(height: 8),
                     portraitBoard,
                     const SizedBox(height: 8),

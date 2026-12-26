@@ -230,6 +230,14 @@ Future<void> _initializeAfterFirstFrame() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (const bool.fromEnvironment('QA_FRAME_TIMINGS')) {
+    // Release QA only. One line per engine batch, no player or game data.
+    WidgetsBinding.instance.addTimingsCallback((batch) {
+      final samples = batch.map((frame) =>
+          '${frame.buildDuration.inMicroseconds},${frame.rasterDuration.inMicroseconds}');
+      debugPrint('CV_FRAME_US ${samples.join(" ")}');
+    });
+  }
   if (kIsWeb && !ZokoPreview.enabled) {
     try {
       await ensureFacebookSdkReady().timeout(const Duration(seconds: 8));

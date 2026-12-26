@@ -94,7 +94,9 @@ class MainActivity : FlutterActivity() {
         }
         try {
             val config = WebViewStartUpConfig.Builder(executor)
-                .setShouldRunUiThreadStartUpTasks(false).build()
+                // Let the provider schedule UI steps asynchronously as well.
+                // Otherwise the first ad forces synchronous Chromium startup.
+                .setShouldRunUiThreadStartUpTasks(true).build()
             WebViewCompat.startUpWebView(applicationContext, config) { finish() }
         } catch (_: RuntimeException) {
             finish()

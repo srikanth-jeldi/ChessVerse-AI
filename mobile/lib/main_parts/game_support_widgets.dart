@@ -1,5 +1,25 @@
 part of '../main.dart';
 
+// Keep the filtered table texture independent of move and coach repaints.
+class _GameBackdrop extends StatelessWidget {
+  const _GameBackdrop({required this.decoration, required this.child});
+
+  final BoxDecoration decoration;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.passthrough,
+    clipBehavior: Clip.none,
+    children: [
+      Positioned.fill(
+        child: RepaintBoundary(child: DecoratedBox(decoration: decoration)),
+      ),
+      child,
+    ],
+  );
+}
+
 /// A persistent terminal state, separate from temporary move feedback.
 class DrawResultBanner extends StatelessWidget {
   const DrawResultBanner({
@@ -719,7 +739,7 @@ class _TurnBanner extends StatelessWidget {
                 ),
               );
             },
-            child: Text(
+            child: RepaintBoundary(child: Text(
               label,
               style: TextStyle(
                 color: Color(0xFF4DA8FF),
@@ -731,7 +751,7 @@ class _TurnBanner extends StatelessWidget {
                   Shadow(color: Color(0xFF0756A6), blurRadius: 24),
                 ],
               ),
-            ),
+            )),
           ),
         ),
       ),

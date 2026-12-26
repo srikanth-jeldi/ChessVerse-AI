@@ -167,7 +167,10 @@ class BoardStage extends StatelessWidget {
                 ),
               ],
             ),
-            child: Padding(padding: const EdgeInsets.all(1), child: child),
+            child: Padding(
+              padding: const EdgeInsets.all(1),
+              child: RepaintBoundary(child: child),
+            ),
           ),
         ),
       ),
