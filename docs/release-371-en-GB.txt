@@ -1,0 +1,3 @@
+<en-GB>
+Improved Android responsiveness when starting voice guidance. Fixed a playback error that could occur when switching screens or closing the voice coach.
+</en-GB>

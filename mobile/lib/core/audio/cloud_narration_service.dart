@@ -23,7 +23,8 @@ class CloudNarrationService {
     bool? preferImmediateLocal,
     this._localSpeaker,
   }) : _client = client ?? http.Client(),
-       _player = player ?? AudioPlayer(playerId: 'chessverse-cloud-narration'),
+       // Overlapping screens must not share a native player ID.
+       _player = player ?? AudioPlayer(),
        _preferImmediateLocal = preferImmediateLocal ?? kIsWeb {
     void handlePlaybackError(Object error, StackTrace stack) {
       // Native media failures can arrive after play() completes. Stop the
@@ -363,8 +364,23 @@ class CloudNarrationService {
     }
   }
 
+  // Each screen owns its own native player. A previous screen can finish
+  // disposal after the next screen has already started speaking.
+  Future<void> _finishPlayer(Future<void> Function() operation) async {
+    try {
+      await operation();
+    } on PlatformException catch (error) {
+      if (!error.code.contains('AndroidAudioError') ||
+          !(error.message ?? '').contains('already been disposed')) {
+        rethrow;
+      }
+      // Android has already removed this player during engine teardown.
+    }
+  }
+
   Future<void> stop() async {
-    await _player.stop();
+    if (_disposed) return;
+    await _finishPlayer(_player.stop);
     try {
       await _localTts.stop();
     } on MissingPluginException {
@@ -376,6 +392,7 @@ class CloudNarrationService {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    onStateChanged = null;
     await _stateSubscription.cancel();
     await _completeSubscription.cancel();
     _client.close();
@@ -383,7 +400,8 @@ class CloudNarrationService {
       await _localTts.stop();
     } on MissingPluginException {
       // Unit tests and unsupported desktop shells do not register native TTS.
+    } finally {
+      await _finishPlayer(_player.dispose);
     }
-    await _player.dispose();
   }
 }

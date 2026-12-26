@@ -26,6 +26,27 @@ class _PlaybackErrorPlayer extends Fake implements AudioPlayer {
   }
 }
 
+class _ReleasedPlayer extends _PlaybackErrorPlayer {
+  _ReleasedPlayer(this.message);
+  final String message;
+  int disposals = 0;
+
+  @override
+  Future<void> stop() async {
+    throw PlatformException(
+      code: 'Unexpected AndroidAudioError',
+      message: message,
+    );
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposals++;
+    await super.dispose();
+    await stop();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const MethodChannel audioEvents = MethodChannel(
@@ -50,6 +71,45 @@ void main() {
     messenger.setMockMethodCallHandler(audioEvents, null);
     messenger.setMockMethodCallHandler(audioGlobal, null);
     messenger.setMockMethodCallHandler(audioPlayer, null);
+  });
+
+  test('closing overlapping coach screens releases distinct players', () async {
+    final ids = <String>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(audioPlayer, (call) async {
+      if (call.method == 'create') {
+        ids.add(call.arguments['playerId'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(audioPlayer, (_) async => null),
+    );
+    final first = CloudNarrationService();
+    final second = CloudNarrationService();
+    await first.dispose();
+    await second.stop();
+    await second.dispose();
+    expect(ids.toSet(), hasLength(2));
+  });
+
+  test('Android player already released during shutdown is safe', () async {
+    final player = _ReleasedPlayer(
+      'Player has not yet been created or has already been disposed.',
+    );
+    final service = CloudNarrationService(player: player);
+    await service.stop();
+    await Future.wait([service.dispose(), service.dispose()]);
+    await service.stop();
+    expect(player.disposals, 1);
+  });
+
+  test('unrelated audio failures remain observable', () async {
+    final service = CloudNarrationService(
+      player: _ReleasedPlayer('unexpected decoder failure'),
+    );
+    await expectLater(service.dispose(), throwsA(isA<PlatformException>()));
   });
 
   test(
@@ -162,24 +222,27 @@ void main() {
     await service.dispose();
   });
 
-  test('live coaching uses device speech when cloud audio is unavailable', () async {
-    final spoken = <String>[];
-    final service = CloudNarrationService(
-      preferImmediateLocal: false,
-      tokenProvider: () async => 'session-token',
-      client: MockClient((_) async => http.Response('unavailable', 503)),
-      localSpeaker: (text, language) async {
-        spoken.add('$language:$text');
-        return true;
-      },
-    );
-    expect(
-      await service.speak(text: 'Check your king', language: 'en'),
-      isTrue,
-    );
-    expect(spoken, ['en:Check your king']);
-    await service.dispose();
-  });
+  test(
+    'live coaching uses device speech when cloud audio is unavailable',
+    () async {
+      final spoken = <String>[];
+      final service = CloudNarrationService(
+        preferImmediateLocal: false,
+        tokenProvider: () async => 'session-token',
+        client: MockClient((_) async => http.Response('unavailable', 503)),
+        localSpeaker: (text, language) async {
+          spoken.add('$language:$text');
+          return true;
+        },
+      );
+      expect(
+        await service.speak(text: 'Check your king', language: 'en'),
+        isTrue,
+      );
+      expect(spoken, ['en:Check your king']);
+      await service.dispose();
+    },
+  );
 
   test('cancelled live coaching does not start device speech', () async {
     final response = Completer<http.Response>();
