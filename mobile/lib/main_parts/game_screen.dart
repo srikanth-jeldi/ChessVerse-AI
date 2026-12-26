@@ -764,6 +764,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   String? _quickChatMessage;
   bool _quickChatMine = false;
   String? _selectedSquare;
+  final _selectionRevision = ValueNotifier<int>(0);
   String? _lastFromSquare;
   String? _lastToSquare;
   String? _lastCaptureSquare;
@@ -1311,6 +1312,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     _aiWatchdogTimer?.cancel();
     _turnReminderTimer?.cancel();
     _turnBannerVisible.dispose();
+    _selectionRevision.dispose();
     _idleMoveHintTimer?.cancel();
     _onlinePollTimer?.cancel();
     unawaited(_onlineSocketSubscription?.cancel());
@@ -1552,10 +1554,6 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
             widget.spectatorMode ||
             !_onlineMatch!.isYourTurn ||
             _onlineSubmitting);
-    final Set<String> legalTargets =
-        onlineBoardLocked || !_showMoveHints || _selectedSquare == null
-        ? <String>{}
-        : _legalTargetsFor(_selectedSquare!).toSet();
     final bool showDailyCelebration = _showDailyCompletionCelebration;
     final bool showMatchCelebration =
         _signedIn &&
@@ -1686,33 +1684,39 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                   ? _onlineMatch!.result == '0-1'
                   : sideToMoveWhite;
 
-              final Widget chessBoard = ChessBoard(
-                pieces: _pieces,
-                selectedSquare: onlineBoardLocked ? null : _selectedSquare,
-                legalTargets: legalTargets,
-                lastFromSquare: _lastFromSquare,
-                lastToSquare: _lastToSquare,
-                lastCaptureSquare: _lastCaptureSquare,
-                lastMovedPiece: _lastMovedPiece,
-                lastCapturedPiece: _lastCapturedPiece,
-                moveSequence: _moves.length,
-                checkedKingSquare: checkedKingSquare,
-                decisiveSquare: terminalCheckmate ? _lastToSquare : null,
-                fallenKingSquare: terminalCheckmate
-                    ? (_kingSquare(losingKingWhite) ??
-                          (_lastCapturedPiece?.code == 'K'
-                              ? _lastCaptureSquare
-                              : null))
-                    : null,
-                fallenKingWhite: losingKingWhite,
-                coachArrowFrom: onlineBoardLocked ? null : _coachArrowFrom,
-                coachArrowTo: onlineBoardLocked ? null : _coachArrowTo,
-                idleHintFrom: onlineBoardLocked ? null : _idleHintFrom,
-                idleHintTo: onlineBoardLocked ? null : _idleHintTo,
-                flipped: _shouldFlipBoard(sideToMoveWhite),
-                showCoordinates: _showCoordinates,
-                palette: palette,
-                onSquareTap: _handleSquareTap,
+              final Widget chessBoard = ListenableBuilder(
+                listenable: _selectionRevision,
+                builder: (context, _) => ChessBoard(
+                  pieces: _pieces,
+                  selectedSquare: onlineBoardLocked ? null : _selectedSquare,
+                  legalTargets:
+                      onlineBoardLocked || !_showMoveHints || _selectedSquare == null
+                      ? const <String>{}
+                      : _legalTargetsFor(_selectedSquare!).toSet(),
+                  lastFromSquare: _lastFromSquare,
+                  lastToSquare: _lastToSquare,
+                  lastCaptureSquare: _lastCaptureSquare,
+                  lastMovedPiece: _lastMovedPiece,
+                  lastCapturedPiece: _lastCapturedPiece,
+                  moveSequence: _moves.length,
+                  checkedKingSquare: checkedKingSquare,
+                  decisiveSquare: terminalCheckmate ? _lastToSquare : null,
+                  fallenKingSquare: terminalCheckmate
+                      ? (_kingSquare(losingKingWhite) ??
+                            (_lastCapturedPiece?.code == 'K'
+                                ? _lastCaptureSquare
+                                : null))
+                      : null,
+                  fallenKingWhite: losingKingWhite,
+                  coachArrowFrom: onlineBoardLocked ? null : _coachArrowFrom,
+                  coachArrowTo: onlineBoardLocked ? null : _coachArrowTo,
+                  idleHintFrom: onlineBoardLocked ? null : _idleHintFrom,
+                  idleHintTo: onlineBoardLocked ? null : _idleHintTo,
+                  flipped: _shouldFlipBoard(sideToMoveWhite),
+                  showCoordinates: _showCoordinates,
+                  palette: palette,
+                  onSquareTap: _handleSquareTap,
+                ),
               );
               final Widget board = useRoyalPack
                   ? _RoyalPackAppearance(child: chessBoard)
@@ -2477,58 +2481,60 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                           bottom: 18,
                           child: IgnorePointer(
                             child: Center(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF16171C)
-                                      .withValues(alpha: 0.92),
-                                  borderRadius: BorderRadius.circular(999),
-                                  border: Border.all(
-                                    color:
-                                        (_moveQualityIsWeak
-                                                ? const Color(0xFFD6A84F)
-                                                : const Color(0xFF55D6B9))
-                                            .withValues(alpha: 0.78),
-                                  ),
-                                  boxShadow: <BoxShadow>[
-                                    BoxShadow(
-                                      color: Colors.black.withValues(
-                                        alpha: 0.32,
-                                      ),
-                                      blurRadius: 24,
-                                      offset: const Offset(0, 12),
+                              child: RepaintBoundary(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF16171C)
+                                        .withValues(alpha: 0.92),
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(
+                                      color:
+                                          (_moveQualityIsWeak
+                                                  ? const Color(0xFFD6A84F)
+                                                  : const Color(0xFF55D6B9))
+                                              .withValues(alpha: 0.78),
                                     ),
-                                  ],
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 18,
-                                    vertical: 10,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      Icon(
-                                        _moveQualityIsWeak
-                                            ? Icons.warning_amber_rounded
-                                            : Icons.check_circle_rounded,
-                                        color: _moveQualityIsWeak
-                                            ? const Color(0xFFD6A84F)
-                                            : const Color(0xFF55D6B9),
-                                        size: 20,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Text(
-                                          _moveQualityText!,
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            color: Color(0xFFF6F1E8),
-                                            fontWeight: FontWeight.w800,
-                                          ),
+                                    boxShadow: <BoxShadow>[
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.32,
                                         ),
+                                        blurRadius: 24,
+                                        offset: const Offset(0, 12),
                                       ),
                                     ],
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 18,
+                                      vertical: 10,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        Icon(
+                                          _moveQualityIsWeak
+                                              ? Icons.warning_amber_rounded
+                                              : Icons.check_circle_rounded,
+                                          color: _moveQualityIsWeak
+                                              ? const Color(0xFFD6A84F)
+                                              : const Color(0xFF55D6B9),
+                                          size: 20,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Flexible(
+                                          child: Text(
+                                            _moveQualityText!,
+                                            maxLines: 3,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Color(0xFFF6F1E8),
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -3514,7 +3520,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     String? engineReviewMove;
     int? engineReviewPly;
 
-    setState(() {
+    final previousNote = _coachNote;
+    void processTap() {
       final bool whitesTurn =
           _gameMode == GameMode.online && onlineMatch != null
           ? onlineMatch.whiteToMove
@@ -3728,7 +3735,19 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         }
       }
       _selectedSquare = null;
-    });
+    }
+
+    processTap();
+    // Selection changes need only the board while the coach still shows the
+    // previous move. Keep all game transitions and changed feedback atomic.
+    if (_gameMode == GameMode.computer &&
+        !moveCommitted &&
+        promotionSquare == null &&
+        (_lastPlayerCoachNote != null || _coachNote == previousNote)) {
+      _selectionRevision.value++;
+    } else {
+      setState(() {});
+    }
 
     if (moveCommitted && _gameMode != GameMode.online) {
       // Terminal moves have already scheduled victory narration, which stops
