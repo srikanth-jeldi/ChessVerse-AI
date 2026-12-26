@@ -9,12 +9,15 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import io.flutter.FlutterInjector
+import io.flutter.embedding.engine.FlutterShellArgs
 import java.io.File
 import java.util.concurrent.Executors
 
@@ -38,8 +41,13 @@ class StartupActivity : Activity() {
         // Keep the branded Android splash visible while the native preflight
         // runs. Healthy installs move straight into Flutter; only a damaged
         // install ever replaces this with the repair UI.
-        installSplashScreen().setKeepOnScreenCondition { !startupResolved }
+        // Never suppress the first drawable window for the full installation or engine timeout.
+        val drawDeadline = SystemClock.uptimeMillis() + 400L
+        installSplashScreen().setKeepOnScreenCondition {
+            !startupResolved && SystemClock.uptimeMillis() < drawDeadline
+        }
         super.onCreate(savedInstanceState)
+        window.setBackgroundDrawableResource(R.drawable.launch_background)
         checkInstallation()
     }
 
@@ -55,10 +63,8 @@ class StartupActivity : Activity() {
                 info.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0)
             handler.post {
                 if (isFinishing || isDestroyed || attempt != generation) return@post
-                checking = false
                 handler.removeCallbacks(timeout)
                 if (ready) {
-                    startupResolved = true
                     // Keep notification payloads, but never accept renderer/engine overrides
                     // from an exported launcher intent.
                     val next = Intent(this, MainActivity::class.java)
@@ -77,9 +83,30 @@ class StartupActivity : Activity() {
                         next.putExtra("enable-impeller", false)
                     }
                     next.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    startActivity(next)
-                    finish()
+                    // Wait for native library loading without blocking input in FlutterActivity.
+                    // Only initialise after the split-install check and use trusted flags.
+                    val loader = FlutterInjector.instance().flutterLoader()
+                    val launch = Runnable {
+                        if (isFinishing || isDestroyed || generation != attempt) return@Runnable
+                        checking = false
+                        handler.removeCallbacks(timeout)
+                        startupResolved = true
+                        startActivity(next)
+                        finish()
+                    }
+                    if (loader.initialized()) {
+                        launch.run()
+                    } else {
+                        handler.postDelayed(timeout, 15000)
+                        val flags = Intent()
+                        if (android.os.Build.MODEL == "SM-F415F") flags.putExtra("enable-impeller", false)
+                        loader.startInitialization(applicationContext)
+                        loader.ensureInitializationCompleteAsync(
+                            applicationContext, FlutterShellArgs.fromIntent(flags).toArray(), handler, launch
+                        )
+                    }
                 } else {
+                    checking = false
                     startupResolved = true
                     showRepair("Some essential app files are missing or unreadable. Update ChessVerseAI from Google Play, then try again. Your saved data has not been deleted.")
                 }

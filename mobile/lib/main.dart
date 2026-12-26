@@ -61,6 +61,7 @@ import 'core/notifications/notification_preview.dart';
 import 'core/notifications/firebase_push_service.dart';
 import 'core/store_review_service.dart';
 import 'core/startup_system_ui.dart';
+import 'core/startup_foreground.dart';
 import 'core/widgets/chessverse_app_backdrop.dart';
 import 'core/widgets/chessverse_glow_frame.dart';
 import 'core/widgets/ai_language_picker.dart';
@@ -193,9 +194,9 @@ Future<void> _initializeAfterFirstFrame() async {
       <Future<void>>[
         archiveTask,
         FirebasePushService.instance.initialize(),
-        AppAnalytics.initialize(),
+        if (!_androidStartup) AppAnalytics.initialize(),
         AppDiagnostics.initialize(),
-        DailyReminderService.instance.initialize(),
+        if (!_androidStartup) DailyReminderService.instance.initialize(),
       ].map((Future<void> task) async {
         try {
           await task.timeout(const Duration(seconds: 8));
@@ -204,6 +205,22 @@ Future<void> _initializeAfterFirstFrame() async {
         }
       });
   await Future.wait<void>(backgroundTasks);
+  if (_androidStartup) {
+    // On Android Go, avoid starting timezone, alarms and analytics together
+    // while Android recreates the surface after an app switch.
+    for (final initialize in <Future<void> Function()>[
+      DailyReminderService.instance.initialize,
+      AppAnalytics.initialize,
+    ]) {
+      await waitForStableForeground();
+      try {
+        await initialize().timeout(const Duration(seconds: 8));
+      } on Object catch (error, stack) {
+        await AppDiagnostics.recordError(error, stack, reason: 'Deferred startup service');
+      }
+    }
+    await waitForStableForeground();
+  }
   try {
     await _restoreDailyReminder();
   } on Object catch (error, stack) {
