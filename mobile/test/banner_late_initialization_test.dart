@@ -10,9 +10,9 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:google_mobile_ads/src/ad_instance_manager.dart';
 
 void main() {
-  for (final leaveScreen in [false, true]) {
+  for (final action in ['stay', 'leave', 'hide']) {
     testWidgets(
-      'late SDK completion loads only a mounted banner: leave=$leaveScreen',
+      'late SDK completion loads only a visible banner: $action',
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
         const environment = MethodChannel(
@@ -33,17 +33,27 @@ void main() {
           return null;
         });
         try {
-          await tester.pumpWidget(
-            const MaterialApp(home: Scaffold(body: BannerAdSlot())),
+          Widget screen(bool visible) => MaterialApp(
+            home: Scaffold(
+              body: TickerMode(enabled: visible, child: const BannerAdSlot()),
+            ),
           );
+          await tester.pumpWidget(screen(true));
           await tester.pump();
           await tester.pump(const Duration(seconds: 9));
           expect(bannerLoads, 0);
-          if (leaveScreen) await tester.pumpWidget(const SizedBox());
+          if (action == 'leave') await tester.pumpWidget(const SizedBox());
+          if (action == 'hide') await tester.pumpWidget(screen(false));
           pending.complete(InitializationStatus(<String, AdapterStatus>{}));
           await tester.pump();
           await tester.pump();
-          expect(bannerLoads, leaveScreen ? 0 : 1);
+          expect(bannerLoads, action == 'stay' ? 1 : 0);
+          if (action == 'hide') {
+            await tester.pumpWidget(screen(true));
+            await tester.pump();
+            await tester.pump();
+            expect(bannerLoads, 1);
+          }
           expect(tester.takeException(), isNull);
         } finally {
           await tester.pumpWidget(const SizedBox());

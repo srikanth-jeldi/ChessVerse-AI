@@ -29,7 +29,11 @@ class _LazyDestinationStackState extends State<LazyDestinationStack> {
     index: widget.index,
     children: [
       for (int i = 0; i < widget.children.length; i++)
-        _visited.contains(i) ? widget.children[i] : const SizedBox.shrink(),
+        // IndexedStack retains state but does not stop hidden animations.
+        TickerMode(
+          enabled: i == widget.index,
+          child: _visited.contains(i) ? widget.children[i] : const SizedBox.shrink(),
+        ),
     ],
   );
 }

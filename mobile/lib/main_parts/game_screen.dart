@@ -460,6 +460,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   String? _draftOwner;
   String? _lastDraftFingerprint;
   bool _computerPaused = false;
+  bool _lifecycleSuspended = false;
   bool _draftConflict = false;
   bool _draftSaveWarningShown = false;
   Future<void>? _draftWrite;
@@ -1328,7 +1329,12 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _computerPaused = state != AppLifecycleState.resumed;
+    // Android sends inactive, hidden, paused (and hidden/inactive on return).
+    // Save and stop once per departure instead of queueing duplicate writes.
+    final suspended = state != AppLifecycleState.resumed;
+    if (_lifecycleSuspended && suspended) return;
+    _lifecycleSuspended = suspended;
+    _computerPaused = suspended;
     if (_computerPaused) _stopLiveVoice();
     if (_computerPaused && _gameMode == GameMode.computer) {
       _aiMoveEpoch++;
