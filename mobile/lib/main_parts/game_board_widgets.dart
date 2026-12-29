@@ -1782,10 +1782,11 @@ class CaptureBurstPainter extends CustomPainter {
 }
 
 class _RoyalPackAppearance extends InheritedWidget {
-  const _RoyalPackAppearance({required super.child});
+  const _RoyalPackAppearance({required super.child, this.finish = 'emerald-sovereign'});
+  final String finish;
 
   @override
-  bool updateShouldNotify(_RoyalPackAppearance oldWidget) => false;
+  bool updateShouldNotify(_RoyalPackAppearance oldWidget) => finish != oldWidget.finish;
 }
 
 class ChessCoin extends StatelessWidget {
@@ -1802,15 +1803,14 @@ class ChessCoin extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final useRoyalPack =
-        context.dependOnInheritedWidgetOfExactType<_RoyalPackAppearance>() != null;
+    final pack = context.dependOnInheritedWidgetOfExactType<_RoyalPackAppearance>();
     return ValueListenableBuilder<ChessPieceAppearance>(
       valueListenable: ChessPieceAppearanceController.current,
       builder: (BuildContext context, ChessPieceAppearance appearance, _) {
-        if (useRoyalPack) {
+        if (pack != null) {
           appearance = appearance.copyWith(
             style: ChessPieceVisualStyle.premium3d,
-            finish: 'emerald-sovereign',
+            finish: pack.finish,
           );
         }
         return LayoutBuilder(

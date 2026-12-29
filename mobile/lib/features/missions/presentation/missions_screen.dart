@@ -10,9 +10,11 @@ class MissionsScreen extends StatefulWidget {
   const MissionsScreen({
     required this.token,
     this.onRewardClaimed,
+    this.sprint,
     this.api = const MissionApi(),
     super.key,
   });
+  final Widget? sprint;
   final String token;
   final VoidCallback? onRewardClaimed;
   final MissionApi api;
@@ -131,6 +133,7 @@ class _MissionsScreenState extends State<MissionsScreen> {
                 _section(_copy.text('missions.daily'), _board!.daily),
                 const SizedBox(height: 22),
                 _section(_copy.text('missions.weekly'), _board!.weekly),
+                if (widget.sprint != null) widget.sprint!,
               ],
             ),
           ),

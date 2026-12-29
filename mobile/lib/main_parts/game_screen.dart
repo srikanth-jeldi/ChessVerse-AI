@@ -414,6 +414,9 @@ class GameScreen extends StatefulWidget {
     this.initialOnlineMatch,
     this.initialAuthToken,
     this.aiOpponentName,
+    this.sprint,
+    this.sprintTrial = false,
+    this.sprintBoard = false,
     this.resumeDraft,
     this.onlineApi,
     this.spectatorMode = false,
@@ -438,6 +441,8 @@ class GameScreen extends StatefulWidget {
   final OnlineMatchDto? initialOnlineMatch;
   final String? initialAuthToken;
   final String? aiOpponentName;
+  final DailySprint? sprint;
+  final bool sprintTrial, sprintBoard;
   final ComputerGameDraft? resumeDraft;
   final OnlineMatchApi? onlineApi;
   final bool spectatorMode;
@@ -1545,8 +1550,10 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         _ownsZokoRoyalPack &&
         _onlineMatch?.isTournamentMatch != true &&
         !useClassicWebBoardPieces;
-    final BoardPalette palette =
-        boardPalettes[useRoyalPack ? BoardSkin.emeraldArena : _skin]!;
+    final BoardPalette palette = widget.sprintBoard && _gameMode == GameMode.computer
+        ? const BoardPalette(label: 'Aurora', light: Color(0xffd8f4ee),
+            dark: Color(0xff436488), frame: Color(0xff172141), accent: Color(0xff66efc1))
+        : boardPalettes[useRoyalPack ? BoardSkin.emeraldArena : _skin]!;
     final bool sideToMoveWhite =
         _gameMode == GameMode.online && _onlineMatch != null
         ? _onlineMatch!.whiteToMove
@@ -1731,7 +1738,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                   onSquareTap: _handleSquareTap,
                 ),
               );
-              final Widget decoratedBoard = useRoyalPack
+              final Widget decoratedBoard = widget.sprintTrial && _gameMode == GameMode.computer
+                  ? _RoyalPackAppearance(finish: 'crimson-crown-3d', child: chessBoard)
+                  : useRoyalPack
                   ? _RoyalPackAppearance(child: chessBoard)
                   : chessBoard;
               final Widget board = ZokoPreview.enabled
@@ -3452,6 +3461,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   }
 
   void _completePuzzle() {
+    if (!widget.spectatorMode) {
+      widget.sprint?.puzzle(_activePuzzle.id, _chronologicalUciMoves());
+    }
     unawaited(recordAcademyPuzzleCompletion(_activePuzzle.id));
     final bool firstCompletion = !LocalGameArchive.isPuzzleComplete(
       _activePuzzle.id,
@@ -5252,6 +5264,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       return;
     }
     _resultSaved = true;
+    if (!widget.spectatorMode && _gameMode == GameMode.computer &&
+        _initialGameFen == _standardInitialFen &&
+        (_gameResultDetail == 'Checkmate' || _gameResultTitle == 'Draw')) {
+      widget.sprint?.game(_chronologicalUciMoves());
+    }
     if (!widget.spectatorMode &&
         (_gameMode == GameMode.computer || _gameMode == GameMode.online)) {
       final id = _onlineMatch?.id ?? '${_gameMode.name}:$_draftId';

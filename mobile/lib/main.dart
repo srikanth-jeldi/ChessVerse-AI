@@ -30,6 +30,8 @@ import 'features/auth/data/guest_progress_merge.dart';
 import 'features/academy/presentation/my_academy_screen.dart';
 import 'core/ai_bot_preset_store.dart';
 import 'core/ai_personas.dart';
+import 'features/missions/data/daily_sprint.dart';
+import 'features/missions/presentation/daily_sprint_card.dart';
 import 'core/app_language.dart';
 import 'core/cup_turn_voice.dart';
 import 'core/coach_localizations.dart';
@@ -1751,14 +1753,35 @@ class _SplashGateState extends State<SplashGate> {
         onMissions: () async {
           final StoredAuthSession? session = await _sessionStore.read();
           if (!context.mounted || session == null) return;
-          await _push(
-            context,
-            MissionsScreen(
-              token: session.token,
-              onRewardClaimed: () =>
-                  unawaited(_refreshCoinBalance(session.token)),
-            ),
-          );
+          final sprint = DailySprint();
+          void refreshWallet() => unawaited(_refreshCoinBalance(session.token));
+          sprint.bind(session.token, refreshWallet);
+          try {
+            await _push(
+              context,
+              MissionsScreen(
+                token: session.token,
+                onRewardClaimed: refreshWallet,
+                sprint: DailySprintCard(
+                  sprint: sprint,
+                  puzzle: (id) => _openGame(context, GameMode.puzzle,
+                      puzzleId: id, sprint: sprint),
+                  challenge: (rival, trial, aurora) async {
+                    final level = await AdaptiveAiLevel.suggest().timeout(
+                      const Duration(milliseconds: 400), onTimeout: () => 4,
+                    );
+                    if (!context.mounted) return;
+                    await _openGame(context, GameMode.computer,
+                        aiLevel: level.toDouble(), aiStyle: rival.style,
+                        aiOpponentName: rival.name, sprint: sprint,
+                        sprintTrial: trial, sprintBoard: aurora);
+                  },
+                ),
+              ),
+            );
+          } finally {
+            sprint.dispose();
+          }
           await _refreshCoinBalance(session.token);
         },
         onShop: () async {
@@ -2762,6 +2785,9 @@ class _SplashGateState extends State<SplashGate> {
     ComputerGameDraft? resumeDraft,
     bool replacePausedComputerGame = false,
     bool customPosition = false,
+    DailySprint? sprint,
+    bool sprintTrial = false,
+    bool sprintBoard = false,
   }) async {
     if (mode == GameMode.computer) {
       try {
@@ -2816,6 +2842,9 @@ class _SplashGateState extends State<SplashGate> {
         initialOnlineMatch: initialOnlineMatch,
         initialAuthToken: initialAuthToken,
         aiOpponentName: aiOpponentName,
+        sprint: sprint,
+        sprintTrial: sprintTrial && resumeDraft == null,
+        sprintBoard: sprintBoard && resumeDraft == null,
         resumeDraft: resumeDraft,
         onLogout: () => _logout(context),
         onDisplayNameChanged: _updateDisplayName,

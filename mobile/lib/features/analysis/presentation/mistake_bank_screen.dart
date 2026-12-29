@@ -1,6 +1,7 @@
 import '../../../core/analytics/app_analytics.dart';
 
 import 'dart:async';
+import '../../missions/data/daily_sprint.dart';
 
 import '../../../core/ads/rewarded_coin_service.dart';
 import '../../../core/ads/rewarded_interstitial_trial.dart';
@@ -128,10 +129,12 @@ class MistakeBankScreen extends StatefulWidget {
     super.key,
     this.analyzePosition,
     this.initialItemIds,
+    this.sprint,
     this.showRewardedHint,
   });
 
   final List<String>? initialItemIds;
+  final DailySprint? sprint;
 
   final Future<RewardedCoinOutcome> Function()? showRewardedHint;
 
@@ -709,6 +712,12 @@ class _MistakeBankScreenState extends State<MistakeBankScreen> {
         assisted: !_verifiedIndependent,
       ),
     );
+    if (widget.sprint != null) {
+      final review = _items[_index].review;
+      if (_challengeLine.firstOrNull == review.bestMove) {
+        widget.sprint!.retry(review.fenBefore, review.playedMove, review.bestMove);
+      }
+    }
     await _saveReview(true);
     if (mounted) setState(() => _completed = true);
   }
