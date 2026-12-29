@@ -3,6 +3,33 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('a failed reminder read cannot escape deferred startup', () {
+    final source = File('lib/main.dart').readAsStringSync();
+    final deferred = source.substring(
+      source.indexOf('Future<void> _initializeAfterFirstFrame()'),
+      source.indexOf('Future<void> main() async'),
+    );
+    // The unawaited call in 366 escaped the caller's error handler.
+    expect(deferred, isNot(contains('unawaited(_restoreDailyReminder(')));
+    expect(
+      deferred,
+      matches(RegExp(
+        r'try\s*\{\s*await _restoreDailyReminder\(\);\s*\}'
+        r'\s*on Object catch',
+      )),
+    );
+  });
+
+  test('Android session read does not queue behind the archive timeout', () {
+    final source = File('lib/main.dart').readAsStringSync();
+    final start = source.indexOf("milestone('archive_wait')");
+    final wait = source.indexOf('await Future.wait<void>([', start);
+    final parallel = source.substring(wait, source.indexOf(']);', wait));
+    expect(parallel, contains('_localArchiveReady.future.timeout('));
+    expect(parallel, contains('readAndroidSession()'));
+    expect(parallel, isNot(contains('await _localArchiveReady')));
+  });
+
   test('Android restore starts independently of the slow-launch indicator', () {
     final source = File('lib/main.dart').readAsStringSync();
     final start = source.indexOf('if (_androidStartup)', source.indexOf('void didChangeDependencies()'));

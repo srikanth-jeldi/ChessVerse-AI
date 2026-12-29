@@ -199,7 +199,10 @@ class BoardStage extends StatelessWidget {
                 ),
               ],
             ),
-            child: Padding(padding: const EdgeInsets.all(1), child: child),
+            child: Padding(
+              padding: const EdgeInsets.all(1),
+              child: RepaintBoundary(child: child),
+            ),
           ),
         ),
       ),
@@ -812,8 +815,8 @@ class _ChessBoardState extends State<ChessBoard> {
                 widget.fallenKingSquare, widget.fallenKingWhite,
                 widget.idleHintFrom, widget.idleHintTo,
               ), () => GridView.builder(
-                // The portal board has no off-screen cells to preserve.
-                addAutomaticKeepAlives: !ZokoPreview.enabled,
+                // All 64 squares are visible.
+                addAutomaticKeepAlives: false,
                 // Board coordinates and animation overlays share the same origin.
                 // Do not inherit status/navigation-bar padding from MediaQuery.
                 padding: EdgeInsets.zero,
@@ -857,7 +860,7 @@ class _ChessBoardState extends State<ChessBoard> {
                   final state = (
                     dark, selected, legalTarget, captureTarget, lastMoveSquare,
                     lastCapture, checkedKing, decisiveMove, idleHintSource,
-                    idleHintTarget, kingFallen, palette, premiumTexture, piece,
+                    idleHintTarget, kingFallen, palette, premiumTexture, piece?.code, piece?.white,
                     showRank, showFile,
                   );
                   final cached = _tiles[square];
@@ -919,28 +922,32 @@ class _ChessBoardState extends State<ChessBoard> {
                 (widget.coachArrowFrom == null || widget.coachArrowTo == null))
               Positioned.fill(
                 child: IgnorePointer(
-                  child: TweenAnimationBuilder<double>(
-                    key: ValueKey<String>(
-                      'move-trail-$lastFromSquare-$lastToSquare-$flipped',
+                  child: RepaintBoundary(
+                    child: TweenAnimationBuilder<double>(
+                      key: ValueKey<String>(
+                        'move-trail-$lastFromSquare-$lastToSquare-$flipped',
+                      ),
+                      tween: Tween<double>(begin: ZokoPreview.reduceEffects ? 1 : 0, end: 1),
+                      duration: const Duration(milliseconds: 560),
+                      curve: Curves.easeOutCubic,
+                      builder:
+                          (BuildContext context, double progress, Widget? child) {
+                            return CustomPaint(
+                              isComplex: progress == 1,
+                              willChange: progress < 1,
+                              painter: LastMoveTrailPainter(
+                                from: lastFromSquare,
+                                to: lastToSquare,
+                                flipped: flipped,
+                                progress: progress,
+                                accent: palette.accent,
+                                // Keep the latest move visible until the next move.
+                                // The old fade made the arrow look like a brief flash.
+                                fadeOut: false,
+                              ),
+                            );
+                          },
                     ),
-                    tween: Tween<double>(begin: ZokoPreview.reduceEffects ? 1 : 0, end: 1),
-                    duration: const Duration(milliseconds: 560),
-                    curve: Curves.easeOutCubic,
-                    builder:
-                        (BuildContext context, double progress, Widget? child) {
-                          return CustomPaint(
-                            painter: LastMoveTrailPainter(
-                              from: lastFromSquare,
-                              to: lastToSquare,
-                              flipped: flipped,
-                              progress: progress,
-                              accent: palette.accent,
-                              // Keep the latest move visible until the next move.
-                              // The old fade made the arrow look like a brief flash.
-                              fadeOut: false,
-                            ),
-                          );
-                        },
                   ),
                 ),
               ),
@@ -1135,25 +1142,27 @@ class MoveAndCaptureOverlay extends StatelessWidget {
         final double cell = constraints.maxWidth / 8;
         final Offset start = _topLeft(from, cell);
         final Offset target = _topLeft(to, cell);
-        // Keep the image widgets stable while only their transforms change.
-        final moving = RepaintBoundary(
-          child: ChessCoin(
-            piece: movedPiece,
-            selected: false,
-            accent: const Color(0xFFFFD166),
-          ),
-        );
-        final victim = capturedPiece == null ? null : RepaintBoundary(
-          child: ChessCoin(
-            piece: capturedPiece!,
-            selected: false,
-            accent: const Color(0xFFFF3158),
-          ),
-        );
+        // Travel changes at every tick, the two sprites do not.
+        final victim = capturedPiece == null
+            ? null
+            : RepaintBoundary(
+                child: ChessCoin(
+                  piece: capturedPiece!,
+                  selected: false,
+                  accent: const Color(0xFFFF3158),
+                ),
+              );
         return TweenAnimationBuilder<double>(
           tween: Tween<double>(begin: 0, end: 1),
           duration: Duration(milliseconds: capturedPiece == null ? 360 : 430),
           curve: Curves.easeInOutCubic,
+          child: RepaintBoundary(
+            child: ChessCoin(
+              piece: movedPiece,
+              selected: false,
+              accent: const Color(0xFFFFD166),
+            ),
+          ),
           builder: (BuildContext context, double progress, Widget? child) {
             final Offset travel = Offset.lerp(start, target, progress)!;
             final double lift = -math.sin(math.pi * progress) * cell * 0.42;
@@ -1168,18 +1177,21 @@ class MoveAndCaptureOverlay extends StatelessWidget {
               clipBehavior: Clip.none,
               children: <Widget>[
                 Positioned(
-                  left: 0,
-                  top: 0,
+                  left: start.dx,
+                  top: start.dy,
                   width: cell,
                   height: cell,
                   child: Transform.translate(
-                    offset: Offset(travel.dx, travel.dy + lift),
+                    offset: Offset(
+                      travel.dx - start.dx,
+                      travel.dy - start.dy + lift,
+                    ),
                     child: Transform.rotate(
                       key: ValueKey<String>(
                         'moving-piece-${movedPiece.white}-${movedPiece.code}',
                       ),
                       angle: math.sin(math.pi * progress) * 0.12,
-                      child: moving,
+                      child: child,
                     ),
                   ),
                 ),
@@ -1484,7 +1496,7 @@ class BoardSquare extends StatelessWidget {
                   : const Duration(milliseconds: 360),
               curve: Curves.easeOutBack,
               scale: legalTarget && piece == null ? 1 : 0,
-              child: DecoratedBox(
+              child: RepaintBoundary(child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(12),
                   gradient: RadialGradient(
@@ -1509,7 +1521,7 @@ class BoardSquare extends StatelessWidget {
                   ],
                 ),
                 child: const SizedBox(width: 28, height: 28),
-              ),
+              )),
             ),
           ),
           if (captureTarget)

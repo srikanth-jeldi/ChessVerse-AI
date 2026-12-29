@@ -22,6 +22,7 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     final sounds = ChessSoundService.instance;
     sounds.enabled = true;
     for (var round = 0; round < 3; round++) {

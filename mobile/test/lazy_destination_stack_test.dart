@@ -24,8 +24,10 @@ void main() {
     await tester.pumpWidget(shell(0, 'Puzzles'));
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('Play', skipOffstage: false), findsNothing);
+    expect(TickerMode.valuesOf(original.context).enabled, isFalse);
     await tester.pumpWidget(shell(2, 'Daily'));
     expect(find.text('Daily'), findsOneWidget);
     expect(tester.state(find.byType(StatefulBuilder)), same(original));
+    expect(TickerMode.valuesOf(original.context).enabled, isTrue);
   });
 }

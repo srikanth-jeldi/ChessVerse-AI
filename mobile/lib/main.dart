@@ -61,6 +61,7 @@ import 'core/notifications/notification_preview.dart';
 import 'core/notifications/firebase_push_service.dart';
 import 'core/store_review_service.dart';
 import 'core/startup_system_ui.dart';
+import 'core/startup_foreground.dart';
 import 'core/widgets/chessverse_app_backdrop.dart';
 import 'core/widgets/chessverse_glow_frame.dart';
 import 'core/widgets/ai_language_picker.dart';
@@ -195,9 +196,9 @@ Future<void> _initializeAfterFirstFrame() async {
       <Future<void>>[
         archiveTask,
         FirebasePushService.instance.initialize(),
-        AppAnalytics.initialize(),
+        if (!_androidStartup) AppAnalytics.initialize(),
         AppDiagnostics.initialize(),
-        DailyReminderService.instance.initialize(),
+        if (!_androidStartup) DailyReminderService.instance.initialize(),
       ].map((Future<void> task) async {
         try {
           await task.timeout(const Duration(seconds: 8));
@@ -206,12 +207,40 @@ Future<void> _initializeAfterFirstFrame() async {
         }
       });
   await Future.wait<void>(backgroundTasks);
-  unawaited(_restoreDailyReminder());
+  if (_androidStartup) {
+    // On Android Go, avoid starting timezone, alarms and analytics together
+    // while Android recreates the surface after an app switch.
+    for (final initialize in <Future<void> Function()>[
+      DailyReminderService.instance.initialize,
+      AppAnalytics.initialize,
+    ]) {
+      await waitForStableForeground();
+      try {
+        await initialize().timeout(const Duration(seconds: 8));
+      } on Object catch (error, stack) {
+        await AppDiagnostics.recordError(error, stack, reason: 'Deferred startup service');
+      }
+    }
+    await waitForStableForeground();
+  }
+  try {
+    await _restoreDailyReminder();
+  } on Object catch (error, stack) {
+    await AppDiagnostics.recordError(error, stack, reason: 'Reminder restore failed');
+  }
 }
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (ZokoPreview.enabled) await ZokoArtwork.decodeLogo();
+  if (const bool.fromEnvironment('QA_FRAME_TIMINGS')) {
+    // Release QA only. One line per engine batch, no player or game data.
+    WidgetsBinding.instance.addTimingsCallback((batch) {
+      final samples = batch.map((frame) =>
+          '${frame.buildDuration.inMicroseconds},${frame.rasterDuration.inMicroseconds}');
+      debugPrint('CV_FRAME_US ${samples.join(" ")}');
+    });
+  }
   if (kIsWeb && !ZokoPreview.enabled) {
     try {
       await ensureFacebookSdkReady().timeout(const Duration(seconds: 8));
@@ -430,6 +459,7 @@ class _SplashGateState extends State<SplashGate> {
   late final bool _forceFreshWebLogin;
   Timer? _presenceTimer;
   Timer? _notificationTimer;
+  Object? _activeInboxPoll;
   String? _notificationPollingToken;
   Timer? _sessionValidationTimer;
   bool _sessionValidationInFlight = false;
@@ -567,13 +597,30 @@ class _SplashGateState extends State<SplashGate> {
       }
     }
 
+    // Start independent reads together but never activate an identity or
+    // expose login until archive hydration has finished or timed out.
+    StoredAuthSession? androidSession;
+    Future<void> readAndroidSession() async {
+      milestone('session_read');
+      androidSession = await _sessionStore.readForStartup()
+          .timeout(const Duration(seconds: 6));
+      milestone('session_read_done');
+    }
+
     milestone('archive_wait');
     // LocalGameArchive starts after the first frame. Bound the wait so a slow
     // device/keystore can never leave the app permanently on its loader.
     try {
-      await _localArchiveReady.future.timeout(const Duration(seconds: 6));
+      await Future.wait<void>([
+        _localArchiveReady.future.timeout(
+          const Duration(seconds: 6),
+          onTimeout: () {},
+        ),
+        if (_androidStartup && !forceFreshLogin) readAndroidSession(),
+      ]);
     } on TimeoutException {
-      // Continue with authentication; archive operations can recover later.
+      if (mounted) setState(() => _stage = _RootStage.onboarding);
+      return;
     }
     if (forceFreshLogin) {
       try {
@@ -589,9 +636,13 @@ class _SplashGateState extends State<SplashGate> {
 
     StoredAuthSession? session;
     try {
-      milestone('session_read');
-      session = await _sessionStore.read(allowRefresh: true)
-          .timeout(const Duration(seconds: 6));
+      if (_androidStartup) {
+        session = androidSession;
+      } else {
+        milestone('session_read');
+        session = await _sessionStore.read(allowRefresh: true)
+            .timeout(const Duration(seconds: 6));
+      }
     } on TimeoutException {
       // A slow read does not establish that the saved session is invalid.
       if (mounted) setState(() => _stage = _RootStage.onboarding);
@@ -1092,13 +1143,16 @@ class _SplashGateState extends State<SplashGate> {
   Future<void> _pollNotifications(String token, {bool initial = false}) async {
     if (!mounted ||
         _stage != _RootStage.home ||
+        _activeInboxPoll != null ||
         token != _notificationPollingToken) {
       return;
     }
+    final poll = _activeInboxPoll = Object();
     try {
       final NotificationInboxDto inbox = await const NotificationApi().load(
         token,
       );
+      if (!mounted || _activeInboxPoll != poll) return;
       final List<PlayerNotificationDto> fresh = inbox.notifications
           .where(
             (value) => !value.read && !_seenNotificationIds.contains(value.id),
@@ -1107,6 +1161,7 @@ class _SplashGateState extends State<SplashGate> {
       _seenNotificationIds.addAll(inbox.notifications.map((value) => value.id));
       if (initial) return;
       for (final PlayerNotificationDto value in fresh.take(3)) {
+        if (!mounted || _activeInboxPoll != poll) return;
         await DailyReminderService.instance.showRealtime(
           value.id.hashCode & 0x7fffffff,
           value.title,
@@ -1117,6 +1172,10 @@ class _SplashGateState extends State<SplashGate> {
       }
     } on NotificationException {
       // The persistent inbox will catch up after connectivity is restored.
+    } on Object catch (error, stack) {
+      await AppDiagnostics.recordError(error, stack, reason: 'Inbox refresh failed');
+    } finally {
+      if (_activeInboxPoll == poll) _activeInboxPoll = null;
     }
   }
 
@@ -1124,6 +1183,7 @@ class _SplashGateState extends State<SplashGate> {
     _notificationTimer?.cancel();
     _notificationTimer = null;
     _notificationPollingToken = null;
+    _activeInboxPoll = null;
     NotificationBadgeState.unread.value = 0;
   }
 

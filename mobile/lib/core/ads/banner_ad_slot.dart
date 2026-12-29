@@ -13,14 +13,29 @@ import 'ad_sdk_initializer.dart';
 ///
 /// The slot collapses completely when an ad is unavailable, so a failed ad
 /// request can never leave an empty strip or block navigation.
-class BannerAdSlot extends StatefulWidget {
+class BannerAdSlot extends StatelessWidget {
   const BannerAdSlot({super.key});
 
   @override
-  State<BannerAdSlot> createState() => _BannerAdSlotState();
+  Widget build(BuildContext context) {
+    // A retained Android platform view can keep drawing its WebView even
+    // below an opaque route. Release the native ad while the tab is hidden.
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android &&
+        !TickerMode.valuesOf(context).enabled) {
+      return const SizedBox.shrink();
+    }
+    return const _VisibleBanner();
+  }
 }
 
-class _BannerAdSlotState extends State<BannerAdSlot>
+class _VisibleBanner extends StatefulWidget {
+  const _VisibleBanner();
+
+  @override
+  State<_VisibleBanner> createState() => _BannerAdSlotState();
+}
+
+class _BannerAdSlotState extends State<_VisibleBanner>
     with WidgetsBindingObserver {
   static const bool _enableDebugAds = bool.fromEnvironment(
     'ENABLE_ADMOB_TEST_ADS',

@@ -50,6 +50,17 @@ void main() {
           final board = tester.widget<ChessBoard>(find.byType(ChessBoard));
           board.onSquareTap('a7');
           await tester.pump();
+          final selected = tester.widget<ChessBoard>(find.byType(ChessBoard));
+          expect(selected.selectedSquare, 'a7');
+          final screen = tester.widget<Scaffold>(find.byType(Scaffold).first);
+          selected.onSquareTap('a7');
+          await tester.pump();
+          final cleared = tester.widget<ChessBoard>(find.byType(ChessBoard));
+          expect(cleared.selectedSquare, isNull);
+          expect(cleared.legalTargets, isEmpty);
+          expect(tester.widget<Scaffold>(find.byType(Scaffold).first), same(screen));
+          cleared.onSquareTap('a7');
+          await tester.pump();
           board.onSquareTap('a6');
           await tester.pump();
           expect(

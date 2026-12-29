@@ -54,7 +54,21 @@ class AuthSessionStore {
   static const String _sessionIdKey = 'auth.sessionId';
   static const String _installationIdKey = 'device.installationId';
 
-  Future<StoredAuthSession?> read({bool allowRefresh = false}) async {
+  // The token is the commit marker written last by write(). On a fresh
+  // Android install avoid ten more reads and deleting ten absent keys.
+  Future<StoredAuthSession?> readForStartup() async {
+    final token = await _storage.read(key: _tokenKey);
+    if (token == null) return null;
+    return _readSession(allowRefresh: true, committedToken: token);
+  }
+
+  Future<StoredAuthSession?> read({bool allowRefresh = false}) =>
+      _readSession(allowRefresh: allowRefresh);
+
+  Future<StoredAuthSession?> _readSession({
+    required bool allowRefresh,
+    String? committedToken,
+  }) async {
     // Do not decrypt the entire game archive and all settings to read a session.
     const keys = [
       _tokenKey,
@@ -70,7 +84,14 @@ class AuthSessionStore {
       _sessionIdKey,
     ];
     final entries = await Future.wait(
-      keys.map((key) async => MapEntry(key, await _storage.read(key: key))),
+      keys.map(
+        (key) async => MapEntry(
+          key,
+          key == _tokenKey && committedToken != null
+              ? committedToken
+              : await _storage.read(key: key),
+        ),
+      ),
     );
     final values = Map<String, String?>.fromEntries(entries);
     if (values[_rememberMeKey] == 'false') {

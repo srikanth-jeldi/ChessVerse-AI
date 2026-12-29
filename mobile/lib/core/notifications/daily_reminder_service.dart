@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,7 @@ import 'package:timezone/timezone.dart' as tz;
 import '../academy_story_localizations.dart';
 import '../app_language.dart';
 import '../app_preferences.dart';
+import '../diagnostics/app_diagnostics.dart';
 import '../live_coach_localizations.dart';
 import 'tournament_reminder_localizations.dart';
 import 'pending_reminder_cleanup.dart';
@@ -138,8 +140,16 @@ class DailyReminderService {
   final ValueNotifier<int> actionOpenRequests = ValueNotifier<int>(0);
   NotificationOpenRequest? _pendingActionOpen;
 
-  Future<void> initialize() async {
-    if (_initialized || kIsWeb) return;
+  Future<void>? _initializing;
+
+  Future<void> initialize() {
+    if (_initialized || kIsWeb) return Future<void>.value();
+    return _initializing ??= _initialize().whenComplete(() {
+      _initializing = null;
+    });
+  }
+
+  Future<void> _initialize() async {
     tz.initializeTimeZones();
     try {
       final TimezoneInfo timezone = await FlutterTimezone.getLocalTimezone();
@@ -186,15 +196,35 @@ class DailyReminderService {
     return request;
   }
 
-  Future<bool> enable() async {
-    if (kIsWeb) return false;
+  // FCM and reminder restoration can reach the same Android permission
+  // dialog during a cold login. Share only the pending request, never cache
+  // the decision across subsequent changes in Android settings.
+  Future<bool>? _permission;
+  Future<bool> requestAndroidPermission() =>
+      _permission ??= _askAndroidPermission().whenComplete(() {
+        _permission = null;
+      });
+
+  Future<bool> _askAndroidPermission() async {
     await initialize();
-    final AndroidFlutterLocalNotificationsPlugin? android = _plugin
+    final android = _plugin
         .resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin
         >();
+    AppDiagnostics.log('notification_permission_begin');
+    try {
+      return await android?.requestNotificationsPermission() ?? true;
+    } finally {
+      AppDiagnostics.log('notification_permission_end');
+    }
+  }
+
+  Future<bool> enable() async {
+    if (kIsWeb) return false;
+    await initialize();
     final bool androidAllowed =
-        await android?.requestNotificationsPermission() ?? true;
+        defaultTargetPlatform != TargetPlatform.android ||
+        await requestAndroidPermission();
     final IOSFlutterLocalNotificationsPlugin? ios = _plugin
         .resolvePlatformSpecificImplementation<
           IOSFlutterLocalNotificationsPlugin
@@ -280,6 +310,18 @@ class DailyReminderService {
   /// Resets the inactivity clock whenever the player opens Play or starts a
   /// game. Any unopened follow-up is cancelled immediately.
   Future<void> recordPlayOpened() async {
+    try {
+      await _recordPlayOpened();
+    } on Object catch (error, stack) {
+      await AppDiagnostics.recordError(
+        error,
+        stack,
+        reason: 'Play reminder refresh failed',
+      );
+    }
+  }
+
+  Future<void> _recordPlayOpened() async {
     if (kIsWeb || !_enabled) return;
     await initialize();
     final tz.TZDateTime activity = tz.TZDateTime.now(tz.local);
@@ -418,7 +460,11 @@ class DailyReminderService {
 
   void _languageChanged() {
     if (!_enabled) return;
-    Future<void>(() async {
+    unawaited(_refreshLanguage());
+  }
+
+  Future<void> _refreshLanguage() async {
+    try {
       final String saved = await _preferences.readString(
         _activityKey,
         fallback: '',
@@ -437,7 +483,13 @@ class DailyReminderService {
           activity.hour;
       await _schedulePlayReminders(activity);
       await _scheduleDailyPuzzle(preferredHour);
-    });
+    } on Object catch (error, stack) {
+      await AppDiagnostics.recordError(
+        error,
+        stack,
+        reason: 'Reminder language refresh failed',
+      );
+    }
   }
 
   Future<void> scheduleTournamentReminders({
