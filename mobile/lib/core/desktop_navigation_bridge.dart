@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 abstract final class DesktopNavigationBridge {
   static final ValueNotifier<int?> request = ValueNotifier<int?>(null);
   static final ValueNotifier<int?> coinBalance = ValueNotifier<int?>(null);
+  static final ValueNotifier<int> walletRevision = ValueNotifier<int>(0);
 
   static void open(BuildContext context, int destination) {
     Navigator.of(context).popUntil((Route<dynamic> route) => route.isFirst);

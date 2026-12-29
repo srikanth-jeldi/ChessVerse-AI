@@ -2,60 +2,99 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../zoko_preview/zoko_preview.dart';
+
 /// The responsive visual foundation shared by every ChessVerseAI route.
 class ChessVerseAppBackdrop extends StatelessWidget {
-  const ChessVerseAppBackdrop({super.key, required this.child});
+  const ChessVerseAppBackdrop({
+    super.key,
+    required this.child,
+    this.cacheBackground,
+  });
 
   static const Key backdropKey = ValueKey<String>('global-app-backdrop');
 
   final Widget child;
+  final bool? cacheBackground;
 
   @override
   Widget build(BuildContext context) {
+    const background = Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: <Color>[
+                Color(0xFF071827),
+                Color(0xFF092236),
+                Color(0xFF040B13),
+              ],
+            ),
+          ),
+        ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: CustomPaint(painter: _ChessboardWatermarkPainter()),
+          ),
+        ),
+        Positioned(
+          left: -130,
+          top: -150,
+          child: _BackdropGlow(size: 360, color: Color(0x2963D2B8)),
+        ),
+        Positioned(
+          right: -160,
+          bottom: 30,
+          child: _BackdropGlow(size: 400, color: Color(0x21EABF61)),
+        ),
+      ],
+    );
     return ColoredBox(
       key: backdropKey,
       color: const Color(0xFF06131F),
       child: Stack(
         fit: StackFit.expand,
-        children: <Widget>[
-          const DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: <Color>[
-                  Color(0xFF071827),
-                  Color(0xFF092236),
-                  Color(0xFF040B13),
-                ],
-              ),
-            ),
-          ),
-          const Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(painter: _ChessboardWatermarkPainter()),
-            ),
-          ),
-          const Positioned(
-            left: -130,
-            top: -150,
-            child: _BackdropGlow(
-              size: 360,
-              color: Color(0x2963D2B8),
-            ),
-          ),
-          const Positioned(
-            right: -160,
-            bottom: 30,
-            child: _BackdropGlow(
-              size: 400,
-              color: Color(0x21EABF61),
-            ),
-          ),
+        children: [
+          if (cacheBackground ?? ZokoPreview.reduceEffects)
+            const CachedStaticLayer(child: background)
+          else
+            background,
           child,
         ],
       ),
     );
+  }
+}
+
+// A repaint boundary still replays both large blur masks on software
+// CanvasKit. Rasterise the static background once per size and pixel ratio.
+// The navigator and all interactive layers stay outside the snapshot.
+class CachedStaticLayer extends StatefulWidget {
+  const CachedStaticLayer({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<CachedStaticLayer> createState() => _CachedStaticLayerState();
+}
+
+class _CachedStaticLayerState extends State<CachedStaticLayer> {
+  final _controller = SnapshotController(allowSnapshotting: true);
+
+  @override
+  Widget build(BuildContext context) => SnapshotWidget(
+    key: ValueKey(MediaQuery.devicePixelRatioOf(context)),
+    controller: _controller,
+    autoresize: true,
+    child: widget.child,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 }
 

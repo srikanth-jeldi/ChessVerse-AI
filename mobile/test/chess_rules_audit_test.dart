@@ -2,6 +2,31 @@ import 'package:chessverse_ai/main.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('check response filter preserves every legal non-king escape', () {
+    for (final attackers in [
+      {'h4': const ChessPiece('Q', false)},
+      {'e8': const ChessPiece('R', false)},
+      {'f3': const ChessPiece('N', false)},
+      {'d2': const ChessPiece('P', false)},
+      {'h4': const ChessPiece('Q', false), 'e8': const ChessPiece('R', false)},
+    ]) {
+      final board = {
+        'e1': const ChessPiece('K', true),
+        'a8': const ChessPiece('K', false),
+        'g2': const ChessPiece('P', true),
+        'c1': const ChessPiece('B', true),
+        'd1': const ChessPiece('Q', true),
+        'h1': const ChessPiece('R', true),
+        ...attackers,
+      };
+      expect(ChessRules.isKingInCheck(true, board), isTrue);
+      final responses = ChessRules.checkResponses(true, board);
+      for (final from in ['g2', 'c1', 'd1', 'h1']) {
+        expect(ChessRules.safeTargets(from, board, restrictTo: responses),
+            orderedEquals(ChessRules.safeLegalTargets(from, board)));
+      }
+    }
+  });
   group('engine move review copy', () {
     test('uses one authoritative verdict for the best move', () {
       expect(

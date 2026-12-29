@@ -1,6 +1,30 @@
 // Keep this script readable by older browsers so they can show the help
 // screen even when they cannot run the Flutter runtime.
 (function () {
+  // Browser responseEnd excludes time waiting for a busy Flutter main thread.
+  var latest, observer;
+  function collect(entries) {
+    for (var i = 0; i < entries.length; i++) {
+      if (/\/api\/v1\/health$/.test(entries[i].name)) latest = entries[i];
+    }
+  }
+  try {
+    observer = new window.PerformanceObserver(function (list) {
+      collect(list.getEntries());
+    });
+    observer.observe({ entryTypes: ['resource'] });
+  } catch (_) { observer = null; }
+  window.chessverseProbeStart = function () { return performance.now(); };
+  window.chessverseProbeDuration = function (url, since) {
+    if (observer && observer.takeRecords) collect(observer.takeRecords());
+    var entries = performance.getEntriesByName && performance.getEntriesByName(url, 'resource');
+    var entry = entries && entries[entries.length - 1];
+    if (latest && latest.name === url && (!entry || latest.startTime > entry.startTime)) {
+      entry = latest;
+    }
+    return entry && entry.startTime >= since && entry.duration > 0 ? entry.duration : -1;
+  };
+
   var splash = document.getElementById('splash');
   var help = document.getElementById('startup-help');
   var message = document.getElementById('startup-message');

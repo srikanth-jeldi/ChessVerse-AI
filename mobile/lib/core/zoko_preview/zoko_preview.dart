@@ -7,6 +7,15 @@ import 'zoko_preview_stub.dart'
 
 class ZokoPreview {
   static const enabled = kIsWeb && bool.fromEnvironment('ZOKO_PREVIEW');
+  static bool get reduceEffects => enabled && bridge.reduceEffects;
+  static double? probeStart() => kIsWeb ? bridge.probeStart() : null;
+  static Duration probeLatency(String url, double? start, Duration elapsed) {
+    if (start == null) return elapsed;
+    final ms = bridge.probeDuration(url, start);
+    return ms != null && ms.isFinite && ms > 0
+        ? Duration(microseconds: (ms * 1000).round())
+        : elapsed;
+  }
   static ValueListenable<EdgeInsets> get frameInsets => bridge.frameInsets;
   static bool useRoyalPack = true;
 
@@ -27,6 +36,18 @@ class ZokoPreview {
     if (!enabled || _ready) return;
     _ready = true;
     bridge.send('loadingStop');
+    // Resolve the coach's glyphs together, before the first board and review.
+    // Flutter Web invalidates paragraph layout when a fallback family arrives.
+    // Use the normal font resolver so this keeps the same fonts and metrics.
+    final symbols = TextPainter(
+      text: const TextSpan(text: '✦ ▾ → ♟'),
+      textDirection: TextDirection.ltr,
+    );
+    try {
+      symbols.layout();
+    } finally {
+      symbols.dispose();
+    }
   }
 
   void updateGame(String? game) {

@@ -3,6 +3,21 @@ import 'dart:js_interop';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
+@JS('chessverseReduceBoardEffects')
+external JSBoolean? get _reduceEffects;
+
+final bool reduceEffects = _reduceEffects?.toDart ?? false;
+
+@JS('chessverseProbeStart')
+external JSFunction? get _probeStart;
+@JS('chessverseProbeDuration')
+external JSFunction? get _probeDuration;
+
+double? probeStart() => (_probeStart?.callAsFunction() as JSNumber?)?.toDartDouble;
+double? probeDuration(String url, double start) =>
+    (_probeDuration?.callAsFunction(null, url.toJS, start.toJS) as JSNumber?)
+        ?.toDartDouble;
+
 @JS('chessverseZokoEvent')
 external JSFunction? get _event;
 

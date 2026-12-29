@@ -508,8 +508,20 @@ class LocalGameArchive {
       _profileUpdatedAtKey,
     ];
     final values = <String, String?>{};
-    for (final key in keys) {
-      values[key] = await _storage.read(key: key);
+    // Initialise browser storage once before overlapping independent reads.
+    // Keep the native keystore and standalone site on their existing path.
+    const portal = kIsWeb && bool.fromEnvironment('ZOKO_PREVIEW');
+    for (var i = 0; i < keys.length;) {
+      if (!portal || i == 0) {
+        final key = keys[i++];
+        values[key] = await _storage.read(key: key);
+      } else {
+        final batch = keys.skip(i).take(4);
+        final entries = await Future.wait(batch.map((key) async =>
+            MapEntry(key, await _storage.read(key: key))));
+        values.addEntries(entries);
+        i += entries.length;
+      }
       if (generation != _archiveGeneration) return;
     }
     final String? savedGamesRaw = values[_savedGamesKey];

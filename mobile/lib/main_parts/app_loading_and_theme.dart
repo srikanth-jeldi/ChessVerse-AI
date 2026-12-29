@@ -483,11 +483,13 @@ class _LoadingLogo extends StatelessWidget {
     ),
     child: ClipRRect(
       borderRadius: BorderRadius.circular(size * .18),
-      child: Image.asset(
-        'assets/branding/app_icon.png',
-        semanticLabel: 'ChessVerse AI',
-        fit: BoxFit.cover,
-      ),
+      child: ZokoPreview.enabled
+          ? ZokoArtwork.loadingLogo()
+          : Image.asset(
+              'assets/branding/app_icon.png',
+              semanticLabel: 'ChessVerse AI',
+              fit: BoxFit.cover,
+            ),
     ),
   );
 }

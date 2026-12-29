@@ -40,10 +40,11 @@ void main() {
 
         await probe();
         expect(controller.health, NetworkHealth.online);
-        await probe();
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(seconds: 8));
         expect(controller.health, NetworkHealth.slow);
         responds = true;
-        await probe();
+        await tester.pump(const Duration(seconds: 5));
         expect(controller.health, NetworkHealth.online);
       },
       () => MockClient(

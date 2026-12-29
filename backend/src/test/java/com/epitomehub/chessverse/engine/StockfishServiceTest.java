@@ -10,6 +10,14 @@ import org.springframework.http.HttpStatus;
 
 class StockfishServiceTest {
     @Test
+    void quickReplyOnlyShortensOptedInLongSearches() {
+        assertEquals(1600, new BestMoveRequest("fen", 10).searchTime(1600));
+        assertEquals(1600, new BestMoveRequest("fen", 10, null).searchTime(1600));
+        assertEquals(420, new BestMoveRequest("fen", 10, true).searchTime(1600));
+        assertEquals(230, new BestMoveRequest("fen", 4, true).searchTime(230));
+    }
+
+    @Test
     void describesOnlyALegalReplyAfterThePlayedMove() {
         String fen = "6k1/8/8/2b5/8/8/5R1P/6K1 w - - 0 1";
         var reply = StockfishService.replyEvidence(fen, "h2h3", "c5f2");

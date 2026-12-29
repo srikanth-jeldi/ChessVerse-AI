@@ -1,6 +1,10 @@
-// ignore_for_file: avoid_web_libraries_in_flutter
-// ignore: deprecated_member_use
-import 'dart:html' as html;
+import 'dart:js_interop';
+
+@JS('history.state')
+external JSAny? get _historyState;
+
+@JS('history.replaceState')
+external void _replaceState(JSAny? state, JSString title, JSString url);
 
 final bool useClassicWebBoardPieces =
     Uri.base.queryParameters['classicPieces'] == '1';
@@ -17,10 +21,6 @@ bool consumeFreshWebLaunch() {
   // Flutter stores navigation bookkeeping in history.state. Replacing it with
   // null breaks the framework's route-information synchronization and causes
   // an uncaught startup exception after the `fresh=1` redirect.
-  html.window.history.replaceState(
-    html.window.history.state,
-    '',
-    cleanedUri.toString(),
-  );
+  _replaceState(_historyState, ''.toJS, cleanedUri.toString().toJS);
   return true;
 }

@@ -1,6 +1,29 @@
 (function () {
   'use strict';
 
+  // CanvasKit can fall back to CPU rasterisation even on a powerful PC.
+  // Probe once, release the probe context and keep the same piece assets.
+  function needsReducedEffects() {
+    try {
+      const canvas = document.createElement('canvas');
+      const gl = canvas.getContext('webgl2', { failIfMajorPerformanceCaveat: true });
+      if (!gl) return true;
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
+  // Do not allocate a second WebGL context before Flutter starts loading.
+  // Keep the same result for every square, including direct game launches.
+  let reducedEffects;
+  Object.defineProperty(window, 'chessverseReduceBoardEffects', {
+    get() {
+      if (reducedEffects === undefined) reducedEffects = needsReducedEffects();
+      return reducedEffects;
+    }
+  });
+
   if (window.parent !== window && 'IntersectionObserver' in window) {
     // This marker covers the iframe even when Flutter insets its own content.
     const marker = document.createElement('div');
@@ -18,7 +41,8 @@
       reportInsets = callback;
       reportInsets(topInset, bottomInset);
     };
-    const observer = new IntersectionObserver(([entry]) => {
+    const observer = new IntersectionObserver(entries => {
+      const entry = entries[entries.length - 1];
       if (!entry.isIntersecting || entry.intersectionRect.height <= 0) return;
       const hiddenTop = entry.intersectionRect.top - entry.boundingClientRect.top;
       const hiddenBottom = entry.boundingClientRect.bottom - entry.intersectionRect.bottom;
@@ -33,6 +57,23 @@
     const observeFrame = () => {
       document.body.appendChild(marker);
       observer.observe(marker);
+      if (/Android/i.test(window.navigator?.userAgent || '')) {
+        // Chrome can report intermediate iframe sizes during rotation. Force
+        // a fresh sample even if the visible ratio stays in the same bucket.
+        let pendingFrame;
+        const refresh = () => {
+          if (pendingFrame != null) return;
+          pendingFrame = window.requestAnimationFrame(() => {
+            pendingFrame = null;
+            observer.takeRecords();
+            observer.unobserve(marker);
+            observer.observe(marker);
+          });
+        };
+        window.addEventListener('resize', refresh);
+        window.visualViewport?.addEventListener('resize', refresh);
+        window.screen?.orientation?.addEventListener('change', refresh);
+      }
     };
     if (document.body) observeFrame();
     else document.addEventListener('DOMContentLoaded', observeFrame, { once: true });

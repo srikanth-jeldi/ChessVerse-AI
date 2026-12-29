@@ -1,7 +1,9 @@
 param(
     [string] $ApiBaseUrl = 'https://api.chessverseai.com',
     [string] $OutputName = 'zokogames-preview',
-    [string] $PreparedWeb
+    [string] $PreparedWeb,
+    [string] $CompiledWeb,
+    [switch] $Wasm
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,14 +17,22 @@ $build = Join-Path $output 'web'
 $zip = Join-Path $output 'ChessVerseAI-ZokoGames-Private-Preview.zip'
 New-Item -ItemType Directory -Force $output | Out-Null
 
-if ($PreparedWeb) {
-    $source = (Resolve-Path -LiteralPath $PreparedWeb).Path
+if ($PreparedWeb -and $CompiledWeb) { throw 'Select one web input.' }
+if ($Wasm -and ($PreparedWeb -or $CompiledWeb)) {
+    throw 'Use -Wasm only for fresh builds. Existing exports retain their renderer.'
+}
+# A raw Flutter export still needs all portal transformations below.
+if ($PreparedWeb -or $CompiledWeb) {
+    $inputPath = if ($CompiledWeb) { $CompiledWeb } else { $PreparedWeb }
+    $source = (Resolve-Path -LiteralPath $inputPath).Path
     if (Test-Path -LiteralPath $build) { throw 'Choose a new OutputName when repackaging.' }
     Copy-Item -LiteralPath $source -Destination $build -Recurse
 } else {
     Push-Location (Join-Path $repo 'mobile')
     try {
-        flutter build web --release --no-pub --no-web-resources-cdn --output=$build --dart-define=ZOKO_PREVIEW=true --dart-define=API_BASE_URL=$ApiBaseUrl
+        $rendererFlags = @()
+        if ($Wasm) { $rendererFlags += '--wasm' }
+        flutter build web --release @rendererFlags --no-pub --no-web-resources-cdn --output=$build --dart-define=ZOKO_PREVIEW=true --dart-define=API_BASE_URL=$ApiBaseUrl
         if ($LASTEXITCODE -ne 0) { throw "Flutter web build failed ($LASTEXITCODE)." }
     }
     finally {
@@ -53,8 +63,43 @@ if ($PreparedWeb) {
         }
         $index = [regex]::Replace($index, $unneeded, '')
     }
+    # Discover both critical scripts before startup.js inserts the loader.
+    # Match the exact URLs so the browser reuses the in-flight requests.
+    $portalHead = @'
+<base href="./">
+  <link rel="preconnect" href="https://api.chessverseai.com" crossorigin>
+  <link rel="preload" as="script" href="https://sdk.zokogames.com/zokogames-sdk-v1.js">
+  <link rel="preload" as="script" fetchpriority="high" href="flutter_bootstrap.js?v=daily-coin-rewards">
+  <link rel="preload" as="fetch" crossorigin fetchpriority="high" href="assets/assets/branding/app_icon.png">
+  <link rel="preload" as="fetch" crossorigin href="assets/assets/branding/loading-cinematic-v1.webp">
+  <link rel="preload" as="fetch" crossorigin fetchpriority="low" href="assets/assets/backgrounds/home-computer-hero-v1.webp">
+  <link rel="preload" as="fetch" crossorigin fetchpriority="low" media="(min-width: 760px)" href="assets/assets/backgrounds/onboarding-mastery-wide-v2.webp">
+  <link rel="preload" as="fetch" crossorigin fetchpriority="low" media="(max-width: 759.98px)" href="assets/assets/backgrounds/onboarding-mastery-v1.webp">
+  <link rel="preload" as="fetch" crossorigin fetchpriority="low" media="(min-width: 760px)" href="assets/assets/backgrounds/onboarding-ai-coach-wide-v2.webp">
+  <link rel="preload" as="fetch" crossorigin fetchpriority="low" media="(max-width: 759.98px)" href="assets/assets/backgrounds/onboarding-ai-coach-v1.webp">
+  <link rel="preload" as="fetch" crossorigin fetchpriority="low" media="(min-width: 760px)" href="assets/assets/backgrounds/onboarding-worldwide-wide-v2.webp">
+  <link rel="preload" as="fetch" crossorigin fetchpriority="low" media="(max-width: 759.98px)" href="assets/assets/backgrounds/onboarding-worldwide-v1.webp">
+  <link rel="preload" as="script" href="main.dart.js?v=daily-coin-rewards">
+  <link rel="preload" as="fetch" crossorigin href="assets/FontManifest.json">
+  <link rel="preload" as="fetch" crossorigin href="assets/AssetManifest.bin.json">
+  <link rel="preload" as="fetch" crossorigin href="assets/fonts/MaterialIcons-Regular.otf">
+  <link rel="preload" as="fetch" crossorigin href="assets/fonts/fallback/Roboto-Regular.ttf">
+  <link rel="preload" as="fetch" crossorigin href="assets/assets/fonts/ChessVerseSerif.ttf">
+  <link rel="preload" as="fetch" crossorigin href="assets/packages/cupertino_icons/assets/CupertinoIcons.ttf">
+'@
+    # On dual exports Flutter chooses the renderer at runtime. A fixed JS
+    # preload would download the entire fallback even on Wasm browsers.
+    $loaderConfig = [IO.File]::ReadAllText((Join-Path $build 'flutter_bootstrap.js'))
+    if ($loaderConfig.Contains('"compileTarget":"dart2wasm"')) {
+        foreach ($required in @('main.dart.wasm', 'main.dart.mjs', 'main.dart.js')) {
+            if (!(Test-Path -LiteralPath (Join-Path $build $required))) {
+                throw "Incomplete dual web export, missing $required."
+            }
+        }
+        $portalHead = $portalHead.Replace('<link rel="preload" as="script" href="main.dart.js?v=daily-coin-rewards">', '')
+    }
     $index = $index.
-        Replace('<base href="/">', '<base href="./">').
+        Replace('<base href="/">', $portalHead).
         Replace($coinVideoTag, '<script src="zoko-preview.js"></script>').
         Replace('</head>', '<style>html,body{overscroll-behavior-y:contain}</style></head>')
     $index = [regex]::Replace($index, '(?m)^\s*<meta name="google-signin-client_id"[^>]*>\r?\n?', "`n")

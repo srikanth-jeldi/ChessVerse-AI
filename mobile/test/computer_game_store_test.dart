@@ -45,6 +45,32 @@ void main() {
       return http.Response(jsonEncode(slot), 200);
     });
   });
+  test('first launch and automatic opening do not trigger resume', () async {
+    expect(await ComputerGameStore.load('new-guest'), isEmpty);
+    final game = draft('opening');
+    await ComputerGameStore.prepare('new-guest', null);
+    await ComputerGameStore.save('new-guest', game);
+    final saved = (await ComputerGameStore.load('new-guest')).single;
+    expect(saved.shouldOfferResume, isFalse);
+    await ComputerGameStore.prepare('new-guest', null, replacing: saved);
+    expect(await ComputerGameStore.load('new-guest'), isEmpty);
+    game.state['moves'] = ['e2e4'];
+    expect(game.shouldOfferResume, isTrue);
+    game.state['humanWhite'] = false;
+    expect(game.shouldOfferResume, isFalse);
+    game.state['moves'] = ['e2e4', 'e7e5'];
+    expect(game.shouldOfferResume, isTrue);
+    game.state['result'] = 'Draw';
+    expect(game.shouldOfferResume, isFalse);
+  });
+
+  test('custom starting positions remain resumable without moves', () {
+    expect(draft('custom-123').shouldOfferResume, isTrue);
+    final custom = draft('position');
+    custom.state['initialFen'] = '4k3/8/8/8/8/8/8/4K3 b - - 0 1';
+    expect(custom.shouldOfferResume, isTrue);
+  });
+
   test('round trips position and turn data', () {
     final original = draft('one');
     final loaded = ComputerGameDraft.fromJson(

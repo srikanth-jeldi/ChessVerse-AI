@@ -7,6 +7,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/ads/banner_ad_slot.dart';
+import '../../../core/desktop_navigation_bridge.dart';
+import '../../../core/zoko_preview/zoko_preview.dart';
 import '../data/community_api.dart';
 import '../../shop/presentation/cosmetic_shop_screen.dart';
 import '../data/social_api.dart';
@@ -140,6 +142,9 @@ class _TournamentDetailScreenState extends State<TournamentDetailScreen> {
     setState(() => busy = true);
     try {
       await widget.api.tournament(widget.token, widget.id, !value.joined);
+      if (ZokoPreview.enabled && value.entryCoins > 0) {
+        DesktopNavigationBridge.walletRevision.value++;
+      }
       if (value.joined) {
         await DailyReminderService.instance.cancelTournamentReminders(value.id);
       } else if (value.startsAt != null) {

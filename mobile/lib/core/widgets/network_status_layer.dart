@@ -2,7 +2,6 @@ import 'package:chessverse_ai/core/app_ui_localizations.dart';
 import 'package:flutter/material.dart';
 
 import '../network/network_health_controller.dart';
-import '../zoko_preview/zoko_preview.dart';
 
 class NetworkStatusLayer extends StatefulWidget {
   const NetworkStatusLayer({required this.child, this.controller, super.key});
@@ -48,11 +47,8 @@ class _NetworkStatusLayerState extends State<NetworkStatusLayer> {
     return Stack(
       children: <Widget>[
         widget.child,
-        // Passive browser probe timing includes time spent on the UI thread.
-        // Keep that diagnostic without covering the Zoko game board.
         if (!_bannerDismissed &&
-            (health == NetworkHealth.offline ||
-                (health == NetworkHealth.slow && !ZokoPreview.enabled)))
+            (health == NetworkHealth.offline || health == NetworkHealth.slow))
           Positioned(
             top: 0,
             left: 0,
@@ -65,8 +61,6 @@ class _NetworkStatusLayerState extends State<NetworkStatusLayer> {
                     : Icons.network_check_rounded,
                 message: health == NetworkHealth.offline
                     ? 'Offline · Local play is available'
-                    : ZokoPreview.enabled
-                    ? 'ChessVerseAI server is responding slowly.'
                     : 'Connection is slow. Some actions may take longer.',
                 color: health == NetworkHealth.offline
                     ? const Color(0xFFD94B5B)

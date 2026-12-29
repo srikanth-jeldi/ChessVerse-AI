@@ -4,6 +4,25 @@ import 'package:chessverse_ai/main.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('portal lets Stockfish finish before falling back locally', () {
+    const search = [100, 130, 170, 230, 320, 450, 650, 900, 1200, 1600];
+    for (var level = 1; level <= 10; level++) {
+      final ms = browserEngineTimeout(level).inMilliseconds;
+      expect(ms - search[level - 1], greaterThanOrEqualTo(550));
+      expect(ms, inInclusiveRange(900, 2150));
+    }
+  });
+
+  test('portal chooses the engine once before requesting a move', () {
+    for (var level = 1; level <= 10; level++) {
+      final used = List.generate(100, (i) => (i + .5) / 100)
+          .where((roll) => browserUsesEngine(level, roll))
+          .length;
+      expect(used, level < 4 ? 0 :
+          (aiProfileFor(level).engineMoveProbability * 100).round());
+    }
+  });
+
   test('browser move ordering prefers a safe queen move', () {
     const board = <String, ChessPiece>{
       'e1': ChessPiece('K', true),

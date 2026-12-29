@@ -277,6 +277,45 @@ class _GameStudioDock extends StatelessWidget {
   }
 }
 
+// Keep controls and text live while reusing the blurred panel decoration.
+class _StudioSurface extends StatelessWidget {
+  const _StudioSurface({required this.decoration, required this.child});
+
+  final BoxDecoration decoration;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!ZokoPreview.reduceEffects) {
+      return DecoratedBox(decoration: decoration, child: child);
+    }
+    // Include the shadow beyond the panel edges in the snapshot.
+    const margin = 64.0;
+    return Stack(
+      fit: StackFit.passthrough,
+      clipBehavior: Clip.none,
+      children: [
+        Positioned.fill(
+          left: -margin,
+          top: -margin,
+          right: -margin,
+          bottom: -margin,
+          child: IgnorePointer(
+            child: CachedStaticLayer(
+              key: ValueKey(decoration),
+              child: Padding(
+                padding: const EdgeInsets.all(margin),
+                child: DecoratedBox(decoration: decoration),
+              ),
+            ),
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+}
+
 class _StudioDockCard extends StatelessWidget {
   const _StudioDockCard({required this.child});
 
@@ -284,7 +323,7 @@ class _StudioDockCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
+    return _StudioSurface(
       decoration: BoxDecoration(
         color: const Color(0xFF071425).withValues(alpha: 0.96),
         borderRadius: BorderRadius.circular(16),
@@ -423,7 +462,7 @@ class _StudioCoachPanel extends StatelessWidget {
             ),
           ),
         );
-        return DecoratedBox(
+        return _StudioSurface(
           decoration: BoxDecoration(
             color: const Color(0xFF061527).withValues(alpha: 0.97),
             borderRadius: BorderRadius.circular(compact ? 14 : 22),
@@ -1137,7 +1176,11 @@ class _OnlineArenaBoard extends StatelessWidget {
   final Widget? bottomAction;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _layout(sidePanel: false);
+
+  Widget sidePanel() => _layout(sidePanel: true);
+
+  Widget _layout({required bool sidePanel}) {
     final Widget white = _OnlinePlayerRail(
       name: whiteName,
       photoUrl: whitePhotoUrl,
@@ -1154,6 +1197,26 @@ class _OnlineArenaBoard extends StatelessWidget {
       pieceColor: const Color(0xFF171717),
       compact: compactOverlay,
     );
+    if (sidePanel) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(height: 38, child: flipped ? white : black),
+          SizedBox(
+            height: 28,
+            child: Center(
+              child: _OnlineConnectionBanner(
+                reconnecting: !socketConnected,
+                opponentAway: socketConnected && connectedPlayers < 2,
+                tournamentName: tournamentName,
+                tournamentRound: tournamentRound,
+              ),
+            ),
+          ),
+          SizedBox(height: 38, child: flipped ? black : white),
+        ],
+      );
+    }
     if (compactOverlay) {
       return Stack(
         fit: StackFit.expand,

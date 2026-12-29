@@ -762,7 +762,13 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   bool _onlineRefreshing = false;
   String? _quickChatMessage;
   bool _quickChatMine = false;
-  String? _selectedSquare;
+  String? _selection;
+  Set<String>? _portalSelectionHints;
+  String? get _selectedSquare => _selection;
+  set _selectedSquare(String? square) {
+    _selection = square;
+    _portalSelectionHints = null;
+  }
   String? _lastFromSquare;
   String? _lastToSquare;
   String? _lastCaptureSquare;
@@ -948,6 +954,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
   AiBotStyle _aiStyle = AiBotStyle.balanced;
   bool _aiThinking = false;
   int _aiMoveEpoch = 0;
+  Future<void>? _portalEngineTurn;
   bool _coachEnabled = true;
   bool _humanPlaysWhite = true;
   int _whiteSeconds = 10 * 60;
@@ -1549,7 +1556,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     final Set<String> legalTargets =
         onlineBoardLocked || !_showMoveHints || _selectedSquare == null
         ? <String>{}
-        : _legalTargetsFor(_selectedSquare!).toSet();
+        : _portalSelectionHints ?? _legalTargetsFor(_selectedSquare!).toSet();
     final bool showDailyCelebration = _showDailyCompletionCelebration;
     final bool showMatchCelebration =
         _signedIn &&
@@ -1575,7 +1582,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       body: DecoratedBox(
         decoration: BoxDecoration(
           color: const Color(0xFF193128),
-          image: DecorationImage(
+          image: ZokoPreview.reduceEffects ? null : DecorationImage(
             image: const AssetImage(
               'assets/backgrounds/grandmaster-table-v1.webp',
             ),
@@ -1600,8 +1607,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               final bool wide =
                   constraints.maxWidth >= 980 && constraints.maxHeight >= 600;
               final bool compactLandscape = landscape && !wide;
+              final androidPortrait = ZokoPreview.enabled && !landscape &&
+                  foundation.defaultTargetPlatform == foundation.TargetPlatform.android;
               final bool pinPreviewBoard =
                   ZokoPreview.enabled &&
+                  !androidPortrait &&
                   !landscape &&
                   constraints.maxHeight >= 620;
               const EdgeInsets pagePadding = EdgeInsets.zero;
@@ -1665,7 +1675,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               // AI Coach after the two player rails, so the action row was
               // clipped. Keep the board at the full usable width and let the
               // page scroll to a properly sized coach panel below it.
-              final double boardDimension = math.max(
+              final double boardDimension = androidPortrait
+                  ? zokoPortraitSide(constraints.biggest, arenaRailsHeight, turnHeight)
+                  : math.max(
                 0,
                 wide || compactLandscape || pinPreviewBoard
                     ? math.min(boardWidth, boardHeight)
@@ -1708,12 +1720,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                 palette: palette,
                 onSquareTap: _handleSquareTap,
               );
-              final Widget board = useRoyalPack
+              final Widget decoratedBoard = useRoyalPack
                   ? _RoyalPackAppearance(child: chessBoard)
                   : chessBoard;
-              final Widget arenaBoard = showOnlineArena
+              final Widget board = ZokoPreview.enabled
+                  ? RepaintBoundary(child: decoratedBoard)
+                  : decoratedBoard;
+              final stage = BoardStage(palette: palette, child: board);
+              final onlineArena = showOnlineArena
                   ? _OnlineArenaBoard(
-                      board: BoardStage(palette: palette, child: board),
+                      board: stage,
                       flipped: _shouldFlipBoard(sideToMoveWhite),
                       whiteName: _whitePlayerName,
                       blackName: _blackPlayerName,
@@ -1739,7 +1755,8 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                           ? _buildQuickChatButton()
                           : null,
                     )
-                  : BoardStage(palette: palette, child: board);
+                  : null;
+              final Widget arenaBoard = onlineArena ?? stage;
 
               Widget studioCoach = !_coachLanguageLoaded
                   ? const Center(child: CircularProgressIndicator())
@@ -1931,9 +1948,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                           _onlineMatch!.yourColor.toLowerCase(),
                 _ => true,
               };
-              final playArea = Column(
-                children: [
-                  SizedBox(
+              final turnSlot = SizedBox(
                     key: const ValueKey('board-top-turn-slot'),
                     height: turnHeight,
                     // Isolate the recurring animation from the board and coach.
@@ -1958,9 +1973,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                             : null,
                       ),
                     ),
-                  ),
-                  Expanded(child: arenaBoard),
-                ],
+                  );
+              final playArea = Column(
+                children: [turnSlot, Expanded(child: arenaBoard)],
               );
               final content = studioCoach;
               final boundedCoach =
@@ -2108,6 +2123,24 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
                                 ),
                             ],
                           ),
+                        )
+                      else if (ZokoPreview.enabled && compactLandscape)
+                        ZokoLandscapeGame(
+                          board: stage,
+                          header: portraitHeader,
+                          turn: turnSlot,
+                          players: onlineArena?.sidePanel(),
+                          toggle: IconButton.filledTonal(
+                            key: const ValueKey('landscape-coach-toggle'),
+                            tooltip: _landscapeCoachCollapsed
+                                ? 'Show AI Coach' : 'Hide AI Coach',
+                            onPressed: () => setState(() {
+                              _landscapeCoachCollapsed = !_landscapeCoachCollapsed;
+                            }),
+                            icon: Icon(_landscapeCoachCollapsed
+                                ? Icons.psychology_alt_rounded : Icons.expand_less),
+                          ),
+                          coach: _landscapeCoachCollapsed ? null : studioCoach,
                         )
                       else if (compactLandscape)
                         Column(
@@ -3021,7 +3054,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
         final owner = await ComputerGameStore.activeOwner();
         final saved = await ComputerGameStore.load(owner);
         if (!mounted) return;
-        if (saved.isNotEmpty) {
+        if (saved.isNotEmpty && saved.first.shouldOfferResume) {
           final replace = await showDialog<bool>(
             context: context,
             builder: (dialogContext) => AlertDialog(
@@ -3149,23 +3182,29 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     }
   }
 
-  bool _hasAnyLegalMove(bool white) {
+  bool _hasAnyLegalMove(bool white, {bool inCheck = false}) {
+    final responses = ZokoPreview.enabled && inCheck
+        ? ChessRules.checkResponses(white, _pieces)
+        : null;
     for (final MapEntry<String, ChessPiece> entry in _pieces.entries) {
-      if (entry.value.white == white &&
-          _legalTargetsFor(entry.key).isNotEmpty) {
-        return true;
+      if (entry.value.white != white) continue;
+      if (!ZokoPreview.enabled) {
+        if (_legalTargetsFor(entry.key).isNotEmpty) return true;
+        continue;
       }
+      // Stop on the first escape instead of constructing every hint.
+      if (ChessRules.safeTargets(
+            entry.key, _pieces,
+            restrictTo: entry.value.code == 'K' ? null : responses,
+          ).isNotEmpty ||
+          (!inCheck && _castlingTargets(entry.key, entry.value).isNotEmpty) ||
+          _enPassantTargets(entry.key, entry.value).isNotEmpty) return true;
     }
     return false;
   }
 
   bool _isCheckmateFor(bool white) {
     return ChessRules.isKingInCheck(white, _pieces) && !_hasAnyLegalMove(white);
-  }
-
-  bool _isStalemateFor(bool white) {
-    return !ChessRules.isKingInCheck(white, _pieces) &&
-        !_hasAnyLegalMove(white);
   }
 
   String _moveFeedback({
@@ -3539,6 +3578,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           unawaited(ChessSoundService.instance.error());
         } else {
           _selectedSquare = square;
+          // Reuse the tap's result during coach and board rebuilds. The
+          // destination tap still validates against the current position.
+          if (ZokoPreview.enabled && _gameMode == GameMode.computer) {
+            _portalSelectionHints = targets.toSet();
+          }
           final String suffix = targets.length == 1 ? '' : 's';
           _coachNote =
               '${piece.code} from $square has ${targets.length} option$suffix.';
@@ -3743,6 +3787,11 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           engineReviewFen != null &&
           engineReviewMove != null &&
           _gameResultTitle == null;
+      // Let the time-critical engine job take the first server slot. Capture
+      // the review ply now, even if its HTTP request has to wait.
+      final replyFirst = ZokoPreview.enabled && !waitForCoach &&
+          _gameMode == GameMode.computer;
+      if (replyFirst) _scheduleAiMove();
       if (engineReviewFen != null && engineReviewMove != null) {
         final epoch = _moveReviewEpoch;
         final ply = engineReviewPly!;
@@ -3752,6 +3801,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
               engineReviewMove!,
               ply,
               voiceWindow: window,
+              afterEngine: replyFirst ? _portalEngineTurn : null,
               clockSecondsBefore: engineReviewClockSeconds,
             );
         if (waitForCoach) {
@@ -3778,7 +3828,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           onlineUci != null &&
           onlineExpectedPly != null) {
         unawaited(_submitOnlineMove(onlineUci!, onlineExpectedPly!));
-      } else if (!waitForCoach) {
+      } else if (!waitForCoach && !replyFirst) {
         _scheduleAiMove();
       }
       if (_gameMode == GameMode.local) {
@@ -3821,6 +3871,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     String playedMove,
     int ply, {
     bool Function()? voiceWindow,
+    Future<void>? afterEngine,
     int? clockSecondsBefore,
   }) async {
     // Multiple half-moves can finish analysis out of order. They all belong
@@ -3829,10 +3880,21 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     final int reviewEpoch = _moveReviewEpoch;
     final int reviewedBoardPly = _moves.length;
     try {
+      if (afterEngine != null) {
+        await afterEngine;
+        if (!mounted || reviewEpoch != _moveReviewEpoch) return;
+      }
+      // Two depth-20 searches for each background review can occupy both
+      // engine slots into the next turn. Keep live text analysis at most
+      // depth 13 on the portal. Opponent strength and voice use their own levels.
+      final reviewLevel = math.max(5, _aiLevel.round());
+      final quickReview = ZokoPreview.enabled &&
+          _gameMode == GameMode.computer &&
+          !_liveVoice.enabled && voiceWindow == null;
       final Map<String, dynamic> engine = await _engineApi.reviewMove(
         fen: fen,
         playedMove: playedMove,
-        level: math.max(5, _aiLevel.round()),
+        level: quickReview ? math.min(6, reviewLevel) : reviewLevel,
       );
       if (!mounted || reviewEpoch != _moveReviewEpoch) return;
       final String bestMove = engine['bestMove'] as String? ?? '';
@@ -4018,10 +4080,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       _coachNote =
           '${aiProfileFor(_aiLevel.round()).name} AI is calculating...';
     });
-    Future<void>.delayed(
-      aiThinkDelayFor(_aiLevel.round()),
-      () => _performAiMove(requestEpoch),
-    );
+    if (ZokoPreview.enabled) {
+      // Overlap the engine round trip with the piece animation. Never
+      // commit a reply before the player's piece has landed.
+      unawaited(_performAiMove(requestEpoch));
+    } else {
+      Future<void>.delayed(
+        aiThinkDelayFor(_aiLevel.round()),
+        () => _performAiMove(requestEpoch),
+      );
+    }
     _aiWatchdogTimer = Timer(const Duration(seconds: 20), () {
       if (!mounted ||
           requestEpoch != _aiMoveEpoch ||
@@ -4184,16 +4252,25 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     }
 
     AiCandidate? engineMove;
+    final landing = ZokoPreview.enabled
+        ? Future<void>.delayed(
+            Duration(milliseconds: _lastCapturedPiece == null ? 410 : 530),
+          )
+        : null;
     final int level = _aiLevel.round();
     // Stockfish's UCI_LimitStrength floor is still club-player strength.
     // Keep levels 1-3 on the deliberately imperfect local selector.
-    if (widget.useRemoteEngine && level >= 4) {
+    if (widget.useRemoteEngine && level >= 4 &&
+        (!ZokoPreview.enabled || browserUsesEngine(level, _random.nextDouble()))) {
+      final slot = ZokoPreview.enabled ? Completer<void>() : null;
+      _portalEngineTurn = slot?.future;
       try {
         final Map<String, dynamic> response = await _engineApi.bestMove(
           fen: _toFen(),
           level: _aiLevel.round(),
+          quickReply: ZokoPreview.enabled,
           timeout: ZokoPreview.enabled
-              ? const Duration(milliseconds: 900)
+              ? browserEngineTimeout(level)
               : const Duration(seconds: 5),
         );
         final String uci = response['move'] as String? ?? '';
@@ -4212,9 +4289,18 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       } on Object {
         // Malformed, timed-out, and unavailable engine responses all fall
         // back locally so the board can never remain stuck on "AI turn".
+      } finally {
+        slot?.complete();
+        if (identical(_portalEngineTurn, slot?.future)) _portalEngineTurn = null;
       }
     }
 
+    // Give Flutter the human move's first frame before local scoring. Use
+    // the remaining animation time for scoring, waiting only at commit.
+    if (landing != null && engineMove == null) {
+      await WidgetsBinding.instance.endOfFrame;
+      await Future<void>.delayed(Duration.zero);
+    }
     final bool aiStillTurn = _localWhiteToMove == aiPlaysWhite;
     if (!mounted ||
         _gameMode != GameMode.computer ||
@@ -4239,16 +4325,20 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       return;
     }
 
-    // Browser AI shares the UI thread. Use the lightweight legal-move scorer
-    // there and yield between pieces to keep rendering and input responsive.
+    // Portal engine moves already passed legality and the difficulty roll.
+    // Native builds still need the full list for their mate safety check.
+    final directMove = ZokoPreview.enabled ? engineMove : null;
+    final budget = ZokoPreview.enabled ? BrowserMoveBudget() : null;
     final List<AiCandidate> candidates = <AiCandidate>[];
-    for (final MapEntry<String, ChessPiece> entry in _pieces.entries) {
+    for (final entry in _pieces.entries) {
+      if (directMove != null) break;
       if (entry.value.white != aiPlaysWhite) {
         continue;
       }
-      if (ZokoPreview.enabled) {
-        await Future<void>.delayed(const Duration(milliseconds: 1));
+      if (budget != null && budget.exhausted) {
+        await Future<void>.delayed(Duration.zero);
         if (!mounted || requestEpoch != _aiMoveEpoch || !_aiThinking) return;
+        budget.resume();
       }
       for (final String target in _legalTargetsFor(entry.key)) {
         final ChessPiece? captured = _pieces[target];
@@ -4267,17 +4357,16 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
           target,
           captureScore * 10 + centerBonus + _random.nextDouble(),
         );
-        final double safeScore = ZokoPreview.enabled
-            ? rankBrowserAiCandidate(entry.key, target, _pieces,
-                aiPlaysWhite: aiPlaysWhite)
-            : scoreOfflineAiCandidate(candidate, _pieces,
-                aiPlaysWhite: aiPlaysWhite);
         final Map<String, ChessPiece> after = ChessRules.applyMove(
           entry.key,
           target,
           _pieces,
         );
         final bool givesCheck = ChessRules.isKingInCheck(!aiPlaysWhite, after);
+        final double safeScore = ZokoPreview.enabled
+            ? _browserMoveScore(entry.value, captured, target, after, givesCheck)
+            : scoreOfflineAiCandidate(candidate, _pieces,
+                aiPlaysWhite: aiPlaysWhite);
         final double styleBonus = aiStyleMoveBonus(
           _aiStyle,
           capturedValue: captured == null ? 0 : _aiPieceValue(captured.code),
@@ -4297,7 +4386,15 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
       }
     }
 
-    if (candidates.isEmpty) {
+    if (landing != null) {
+      await landing;
+      if (!mounted || requestEpoch != _aiMoveEpoch || !_aiThinking ||
+          _gameMode != GameMode.computer || _gameResultTitle != null ||
+          _localWhiteToMove != aiPlaysWhite) {
+        return;
+      }
+    }
+    if (directMove == null && candidates.isEmpty) {
       _aiWatchdogTimer?.cancel();
       setState(() {
         _aiThinking = false;
@@ -4315,7 +4412,7 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     final int selectionLevel = !ZokoPreview.enabled &&
             widget.useRemoteEngine && level >= 4 && engineMove == null
         ? 10 : level;
-    final AiCandidate move = chooseAiCandidateForLevel(
+    final AiCandidate move = directMove ?? chooseAiCandidateForLevel(
       candidates,
       selectionLevel,
       _random,
@@ -5337,18 +5434,19 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     final int scheduledPly = _gameMode == GameMode.online
         ? (_onlineMatch?.plyCount ?? -1)
         : _moves.length;
-    _idleMoveHintTimer = Timer(const Duration(seconds: 10), () {
-      if (!mounted || !_isHumanTurnForIdleHint) return;
-      final int currentPly = _gameMode == GameMode.online
-          ? (_onlineMatch?.plyCount ?? -1)
-          : _moves.length;
-      if (currentPly != scheduledPly) return;
-      final ({String from, String to})? hint = _bestLocalHintMove(
+    late final Timer timer;
+    bool current() => mounted && _idleMoveHintTimer == timer &&
+        _isHumanTurnForIdleHint && scheduledPly == (_gameMode == GameMode.online
+            ? (_onlineMatch?.plyCount ?? -1) : _moves.length);
+    timer = _idleMoveHintTimer = Timer(const Duration(seconds: 10), () async {
+      if (!current()) return;
+      final hint = await _bestLocalHintMove(
         _gameMode == GameMode.online
             ? (_onlineMatch?.whiteToMove ?? _localWhiteToMove)
             : (_isTacticsMode ? true : _localWhiteToMove),
+        current,
       );
-      if (hint == null) return;
+      if (hint == null || !current()) return;
       setState(() {
         _idleHintFrom = hint.from;
         _idleHintTo = hint.to;
@@ -5358,13 +5456,22 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     });
   }
 
-  ({String from, String to})? _bestLocalHintMove(bool whiteToMove) {
+  Future<({String from, String to})?> _bestLocalHintMove(
+    bool whiteToMove, bool Function() current,
+  ) async {
     String? bestFrom;
     String? bestTo;
     double bestScore = -double.infinity;
-    for (final MapEntry<String, ChessPiece> entry in _pieces.entries) {
+    final budget = ZokoPreview.enabled ? BrowserMoveBudget() : null;
+    final entries = budget == null ? _pieces.entries : _pieces.entries.toList();
+    for (final entry in entries) {
       if (entry.value.white != whiteToMove) continue;
       for (final String target in _legalTargetsFor(entry.key)) {
+        if (budget != null && budget.exhausted) {
+          await Future<void>.delayed(Duration.zero);
+          if (!current()) return null;
+          budget.resume();
+        }
         final double score = _analysisMoveScore(entry.key, target, entry.value);
         if (score > bestScore) {
           bestScore = score;
@@ -6855,8 +6962,9 @@ class _GameScreenState extends State<GameScreen> with WidgetsBindingObserver {
     // Terminal results must use the exact same legal-move source as the board.
     // This includes castling and en passant, which the stateless ChessRules
     // helpers cannot infer without this game's move history.
-    final bool checkmate = _isCheckmateFor(sideToMoveWhite);
-    final bool stalemate = _isStalemateFor(sideToMoveWhite);
+    final bool noMoves = !_hasAnyLegalMove(sideToMoveWhite, inCheck: inCheck);
+    final bool checkmate = inCheck && noMoves;
+    final bool stalemate = !inCheck && noMoves;
     final String side = sideToMoveWhite ? 'White' : 'Black';
 
     if (inCheck && !_checkWarningActive) {

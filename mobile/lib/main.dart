@@ -9,7 +9,7 @@ import 'dart:ui' as ui;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
 import 'package:flutter/foundation.dart' as foundation
-    show defaultTargetPlatform, TargetPlatform;
+    show defaultTargetPlatform, TargetPlatform, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
 import 'core/android_route_guard.dart';
@@ -71,7 +71,9 @@ import 'core/widgets/wait_for_current_route.dart';
 import 'core/widgets/coin_balance_badge.dart';
 import 'core/desktop_navigation_bridge.dart';
 import 'core/zoko_preview/zoko_preview.dart';
+import 'core/zoko_preview/zoko_artwork.dart';
 import 'core/zoko_preview/zoko_preview_viewport.dart';
+import 'core/zoko_preview/zoko_game_layout.dart';
 import 'features/auth/data/auth_api.dart';
 import 'features/auth/data/auth_session_store.dart';
 import 'features/auth/presentation/auth_screen.dart';
@@ -162,7 +164,7 @@ Future<void> _initializeAfterFirstFrame() async {
   if (_androidStartup) {
     await WidgetsBinding.instance.waitUntilFirstFrameRasterized
         .timeout(const Duration(milliseconds: 650), onTimeout: () {});
-  } else {
+  } else if (!ZokoPreview.enabled) {
     await Future<void>.delayed(const Duration(milliseconds: 650));
   }
   startAcademyMistakeSync();
@@ -209,6 +211,7 @@ Future<void> _initializeAfterFirstFrame() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (ZokoPreview.enabled) await ZokoArtwork.decodeLogo();
   if (kIsWeb && !ZokoPreview.enabled) {
     try {
       await ensureFacebookSdkReady().timeout(const Duration(seconds: 8));
@@ -461,6 +464,9 @@ class _SplashGateState extends State<SplashGate> {
   void initState() {
     super.initState();
     DesktopNavigationBridge.request.addListener(_handleDesktopNavigation);
+    if (ZokoPreview.enabled) {
+      DesktopNavigationBridge.walletRevision.addListener(_reloadPortalWallet);
+    }
     GoogleChatGate.onAuthenticated = _acceptChatGoogleLogin;
     LocalGameArchive.activityRevision.addListener(_handleBadgeProgress);
     _forceFreshWebLogin = consumeFreshWebLaunch();
@@ -482,6 +488,10 @@ class _SplashGateState extends State<SplashGate> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (ZokoPreview.enabled && !_splashArtworkLoadingStarted) {
+      _splashArtworkLoadingStarted = true;
+      unawaited(ZokoArtwork.prepareLaunch(context));
+    }
     if (kIsWeb) return;
     if (_splashArtworkLoadingStarted) return;
     _splashArtworkLoadingStarted = true;
@@ -874,6 +884,17 @@ class _SplashGateState extends State<SplashGate> {
     }
   }
 
+  Future<void> _reloadPortalWallet() async {
+    try {
+      final session = await _sessionStore.read();
+      if (session != null && mounted && _stage == _RootStage.home) {
+        await _refreshCoinBalance(session.token);
+      }
+    } catch (_) {
+      // A session read failure must not retry the tournament transaction.
+    }
+  }
+
   Future<void> _refreshCoinBalance(String token) async {
     try {
       final EconomyRewardStatus status = await const EconomyRewardsApi().status(
@@ -1169,6 +1190,9 @@ class _SplashGateState extends State<SplashGate> {
   void dispose() {
     _updatePromptTimer?.cancel();
     DesktopNavigationBridge.request.removeListener(_handleDesktopNavigation);
+    if (ZokoPreview.enabled) {
+      DesktopNavigationBridge.walletRevision.removeListener(_reloadPortalWallet);
+    }
     GoogleChatGate.onAuthenticated = null;
     LocalGameArchive.activityRevision.removeListener(_handleBadgeProgress);
     DailyReminderService.instance.actionOpenRequests.removeListener(
@@ -1353,6 +1377,7 @@ class _SplashGateState extends State<SplashGate> {
       _zokoPiecesQueued = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
+        unawaited(ZokoArtwork.preparePages(context));
         for (final white in [true, false]) {
           for (final code in ['K', 'Q', 'R', 'B', 'N', 'P']) {
             unawaited(precacheImage(
@@ -1711,7 +1736,7 @@ class _SplashGateState extends State<SplashGate> {
         // (for example when DevTools was docked or the window was resized).
         final bool genuineWideLayout = size.maxWidth >= 700;
         final bool useDesktopSidebar = genuineWideLayout;
-        final Widget destinationStack = _androidStartup
+        final Widget destinationStack = (_androidStartup || ZokoPreview.enabled)
             ? LazyDestinationStack(index: _primaryDestination, children: destinations)
             : IndexedStack(index: _primaryDestination, children: destinations);
         final double coinTop = switch (_primaryDestination) {
@@ -2065,7 +2090,7 @@ class _SplashGateState extends State<SplashGate> {
           owner,
         );
         if (!context.mounted) return;
-        if (saved.isNotEmpty) {
+        if (saved.isNotEmpty && saved.first.shouldOfferResume) {
           final bool? startNew = await _askHowToOpenComputerGame(context);
           if (!context.mounted || startNew == null) return;
           if (!startNew) {
@@ -2685,6 +2710,7 @@ class _SplashGateState extends State<SplashGate> {
         if (!context.mounted) return;
         if (resumeDraft == null &&
             saved.isNotEmpty &&
+            saved.first.shouldOfferResume &&
             !replacePausedComputerGame) {
           final bool? replace = await _askHowToOpenComputerGame(context);
           if (replace == null) return;

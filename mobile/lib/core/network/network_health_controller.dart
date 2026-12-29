@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 
@@ -13,7 +14,7 @@ enum NetworkHealth { checking, online, slow, offline, apiUnavailable }
 
 class NetworkHealthController extends ChangeNotifier
     with WidgetsBindingObserver {
-  NetworkHealthController._() : _confirmSlow = ZokoPreview.enabled;
+  NetworkHealthController._() : _confirmSlow = kIsWeb;
 
   @visibleForTesting
   NetworkHealthController.forTesting(
@@ -28,6 +29,7 @@ class NetworkHealthController extends ChangeNotifier
   bool _previousProbeWasSlow = false;
   StreamSubscription<List<ConnectivityResult>>? _subscription;
   Timer? _probeTimer;
+  Timer? _recheck;
   NetworkHealth _health = NetworkHealth.checking;
   bool _initialized = false;
   bool _checking = false;
@@ -73,6 +75,7 @@ class NetworkHealthController extends ChangeNotifier
 
   Future<void> checkNow() async {
     if (_checking || _disposed || _background) return;
+    _recheck?.cancel();
     _checking = true;
     final epoch = ++_probeEpoch;
     http.Client? client;
@@ -80,7 +83,11 @@ class NetworkHealthController extends ChangeNotifier
     try {
       final List<ConnectivityResult> connectivity = await _connectivity
           .checkConnectivity()
-          .timeout(const Duration(seconds: 2));
+          .timeout(
+            const Duration(seconds: 2),
+            // A late connectivity callback is not a slow API response.
+            onTimeout: () => const [ConnectivityResult.other],
+          );
       if (!current()) return;
       if (connectivity.isEmpty ||
           connectivity.every((item) => item == ConnectivityResult.none)) {
@@ -88,6 +95,8 @@ class NetworkHealthController extends ChangeNotifier
         _setHealth(NetworkHealth.offline);
         return;
       }
+      final url = '${AppConfig.apiBaseUrl}/api/v1/health';
+      final start = ZokoPreview.probeStart();
       final Stopwatch watch = Stopwatch()..start();
       client = http.Client();
       _activeClient = client;
@@ -95,14 +104,15 @@ class NetworkHealthController extends ChangeNotifier
           // Actuator is intentionally outside the backend's browser CORS
           // mapping. Use the public API health route so Flutter Web can read
           // the response instead of treating a healthy server as unavailable.
-          .get(Uri.parse('${AppConfig.apiBaseUrl}/api/v1/health'))
+          .get(Uri.parse(url))
           .timeout(const Duration(seconds: 8));
       if (!current()) return;
       watch.stop();
-      _lastLatency = watch.elapsed;
+      final latency = ZokoPreview.probeLatency(url, start, watch.elapsed);
+      _lastLatency = latency;
       if (response.statusCode < 200 || response.statusCode >= 300) {
         _setHealth(NetworkHealth.apiUnavailable);
-      } else if (watch.elapsed >= const Duration(milliseconds: 2500)) {
+      } else if (latency >= const Duration(milliseconds: 2500)) {
         _setHealth(NetworkHealth.slow);
       } else {
         _setHealth(NetworkHealth.online);
@@ -154,6 +164,8 @@ class NetworkHealthController extends ChangeNotifier
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _background = state != AppLifecycleState.resumed;
     if (_background) {
+      _recheck?.cancel();
+      _previousProbeWasSlow = false;
       ++_probeEpoch;
       _checking = false;
       _activeClient?.close();
@@ -171,8 +183,18 @@ class NetworkHealthController extends ChangeNotifier
   void _setHealth(NetworkHealth value) {
     final previousProbeWasSlow = _previousProbeWasSlow;
     _previousProbeWasSlow = value == NetworkHealth.slow;
-    if (_confirmSlow && value == NetworkHealth.slow && !previousProbeWasSlow) {
-      return;
+    _recheck?.cancel();
+    if (_confirmSlow && value == NetworkHealth.slow) {
+      _recheck = Timer(
+        Duration(seconds: previousProbeWasSlow ? 5 : 2),
+        () => unawaited(checkNow()),
+      );
+      if (!previousProbeWasSlow) {
+        if (_health == NetworkHealth.online || _health == NetworkHealth.slow) {
+          return;
+        }
+        value = NetworkHealth.checking;
+      }
     }
     if (value != NetworkHealth.apiUnavailable) {
       _apiUnavailableDismissed = false;
@@ -195,6 +217,7 @@ class NetworkHealthController extends ChangeNotifier
     _activeClient = null;
     _subscription?.cancel();
     _probeTimer?.cancel();
+    _recheck?.cancel();
     super.dispose();
   }
 }

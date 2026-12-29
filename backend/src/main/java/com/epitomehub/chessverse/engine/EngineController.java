@@ -37,7 +37,15 @@ class EngineController {
 
     record BestMoveRequest(
             @NotBlank @Size(max = 120) String fen,
-            @Min(1) @Max(10) int level) {
+            @Min(1) @Max(10) int level,
+            Boolean quickReply) {
+        BestMoveRequest(String fen, int level) {
+            this(fen, level, false);
+        }
+
+        int searchTime(int normalMs) {
+            return Boolean.TRUE.equals(quickReply) ? Math.min(normalMs, 420) : normalMs;
+        }
     }
 
     record BestMoveResponse(

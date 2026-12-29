@@ -18,7 +18,11 @@
 
 	handle_path /play/* {
 		root * /srv/play
-		header Cache-Control "no-cache, no-store, must-revalidate"
+		# Revalidate static engine/code files on every launch. A matching
+		# ETag allows a 304 instead of downloading several MB again.
+		@runtime path_regexp runtime ^/(main[.]dart[.]js|canvaskit/.+[.](wasm|js))$
+		header @runtime Cache-Control "private, no-cache, must-revalidate"
+		header ?Cache-Control "no-cache, no-store, must-revalidate"
 		try_files {path} /index.html
 		file_server
 	}

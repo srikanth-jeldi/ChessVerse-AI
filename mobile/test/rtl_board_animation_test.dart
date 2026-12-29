@@ -1,8 +1,89 @@
 import 'package:chessverse_ai/main.dart';
+import 'package:chessverse_ai/core/zoko_preview/zoko_preview.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main({bool realTime = false}) {
+  testWidgets('capture reuses both coin widgets across animation ticks',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Center(
+        child: SizedBox.square(
+          dimension: 360,
+          child: MoveAndCaptureOverlay(
+            from: 'd4',
+            to: 'e5',
+            flipped: false,
+            movedPiece: ChessPiece('P', true),
+            capturedPiece: ChessPiece('N', false),
+          ),
+        ),
+      ),
+    ));
+    final coins = find.byType(ChessCoin);
+    final initial = tester.widgetList<ChessCoin>(coins).toList();
+    expect(initial, hasLength(2));
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(tester.widgetList<ChessCoin>(coins), orderedEquals(initial));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChessCoin>(coins), same(initial.first));
+  });
+
+  testWidgets('hint appearing mid-tap keeps the gesture and 62 tiles',
+      (tester) async {
+    String? tapped;
+    final position = {'e2': const ChessPiece('P', true)};
+    Widget scene(bool hint) => MaterialApp(
+      home: Material(
+        child: Center(
+          child: ChessBoard(
+            pieces: position,
+            selectedSquare: null,
+            legalTargets: const {},
+            lastFromSquare: null,
+            lastToSquare: null,
+            lastCaptureSquare: null,
+            moveSequence: 0,
+            checkedKingSquare: null,
+            decisiveSquare: null,
+            coachArrowFrom: null,
+            coachArrowTo: null,
+            idleHintFrom: hint ? 'e2' : null,
+            idleHintTo: hint ? 'e4' : null,
+            flipped: false,
+            showCoordinates: true,
+            palette: boardPalettes[BoardSkin.royalWalnut]!,
+            onSquareTap: (square) => tapped = square,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(scene(false));
+    await tester.pumpAndSettle();
+    final grid = tester.widget<GridView>(find.byType(GridView));
+    await tester.pumpWidget(scene(false));
+    if (ZokoPreview.enabled) {
+      expect(tester.widget<GridView>(find.byType(GridView)), same(grid));
+    }
+    final before = tester.widgetList<BoardSquare>(find.byType(BoardSquare)).toSet();
+    final finger = await tester.startGesture(
+      tester.getCenter(find.byKey(const ValueKey('square-e2'))),
+    );
+    await tester.pumpWidget(scene(true));
+    await finger.up();
+    await tester.pumpAndSettle();
+    expect(tapped, 'e2');
+    final after = tester.widgetList<BoardSquare>(find.byType(BoardSquare)).toSet();
+    expect(before.intersection(after), hasLength(62));
+    position['e4'] = position.remove('e2')!;
+    await tester.pumpWidget(scene(true));
+    await tester.pumpAndSettle();
+    BoardSquare tile(String square) =>
+        tester.widget(find.byKey(ValueKey('square-$square')));
+    expect(tile('e2').piece, isNull);
+    expect(tile('e4').piece, same(position['e4']));
+  });
+
   for (final language in ['en', 'ar', 'he', 'fa', 'ur']) {
     for (final flipped in [false, true]) {
       testWidgets('$language board animation flipped=$flipped', (tester) async {

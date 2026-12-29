@@ -107,10 +107,42 @@ class BoardStage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (ZokoPreview.reduceEffects) {
+      // Software CanvasKit replays gradients and shadow masks even behind
+      // the opaque squares. Rasterise the frame only, with room for the
+      // inner shadow to extend beyond the board. The grid stays interactive.
+      const margin = 48.0;
+      return Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            left: -margin, right: -margin, top: -margin, bottom: -margin,
+            child: IgnorePointer(
+              child: CachedStaticLayer(
+                key: ValueKey(palette),
+                child: Padding(
+                  padding: const EdgeInsets.all(margin),
+                  child: _frame(const SizedBox.expand()),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(5, 5, 5, 7),
+            child: child,
+          ),
+        ],
+      );
+    }
+    return _frame(child);
+  }
+
+  Widget _frame(Widget child) {
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(18),
-        boxShadow: <BoxShadow>[
+        boxShadow: ZokoPreview.reduceEffects ? null : <BoxShadow>[
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.62),
             blurRadius: 38,
@@ -662,6 +694,25 @@ class _ChessBoardState extends State<ChessBoard> {
   // One entry per square. Keep unchanged tiles (and their animations) mounted
   // when selection, coach or turn state changes elsewhere on the board.
   final _tiles = <String, (Record, BoardSquare)>{};
+  Record? _gridStyle;
+  Map<String, ChessPiece>? _gridPieces;
+  Set<String>? _gridTargets;
+  Widget? _grid;
+
+  // Keep the sliver delegate stable across coach, timer and review updates.
+  // The parent mutates the position in place, so compare against snapshots.
+  Widget _boardGrid(Record style, Widget Function() create) {
+    if (!ZokoPreview.enabled) return create();
+    if (_gridStyle == style &&
+        foundation.mapEquals(_gridPieces, widget.pieces) &&
+        foundation.setEquals(_gridTargets, widget.legalTargets)) {
+      return _grid!;
+    }
+    _gridStyle = style;
+    _gridPieces = Map.of(widget.pieces);
+    _gridTargets = Set.of(widget.legalTargets);
+    return _grid = create();
+  }
   Timer? _animationTimer;
   String? _activeMoveToken;
 
@@ -703,7 +754,7 @@ class _ChessBoardState extends State<ChessBoard> {
     super.didUpdateWidget(oldWidget);
     final String? oldToken = _moveToken(oldWidget);
     final String? newToken = _moveToken(widget);
-    if (newToken == null) {
+    if (newToken == null || ZokoPreview.reduceEffects) {
       _stopAnimation();
     } else if (newToken != oldToken) {
       _startAnimation(newToken);
@@ -753,79 +804,89 @@ class _ChessBoardState extends State<ChessBoard> {
         borderRadius: BorderRadius.circular(6),
         child: Stack(
           children: <Widget>[
-            GridView.builder(
-              // Board coordinates and animation overlays share the same origin.
-              // Do not inherit status/navigation-bar padding from MediaQuery.
-              padding: EdgeInsets.zero,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 8,
-              ),
-              itemCount: 64,
-              itemBuilder: (BuildContext context, int index) {
-                final int row = index ~/ 8;
-                final int col = index % 8;
-                final int file = flipped ? 7 - col : col;
-                final int rank = flipped ? row + 1 : 8 - row;
-                final String square = '${String.fromCharCode(97 + file)}$rank';
-                final bool dark = (row + col).isOdd;
-                final bool selected = square == selectedSquare;
-                final bool kingFallen = square == widget.fallenKingSquare;
-                // A checkmating move must leave the losing king visible.  Do
-                // not let the short destination-piece animation hide it, and
-                // recover gracefully from older saved positions that removed
-                // the king instead of ending on checkmate.
-                final ChessPiece? boardPiece = pieces[square];
-                final ChessPiece? piece = kingFallen
-                    ? (boardPiece ??
-                          ChessPiece('K', widget.fallenKingWhite ?? true))
-                    : moveAnimating && square == lastToSquare
-                    ? null
-                    : boardPiece;
-                final bool legalTarget = legalTargets.contains(square);
-                final bool captureTarget =
-                    legalTarget && piece != null && square != selectedSquare;
-                final bool lastMoveSquare =
-                    square == lastFromSquare || square == lastToSquare;
-                final bool lastCapture = square == lastCaptureSquare;
-                final bool checkedKing = square == checkedKingSquare;
-                final bool decisiveMove = square == decisiveSquare;
-                final bool idleHintSource = square == widget.idleHintFrom;
-                final bool idleHintTarget = square == widget.idleHintTo;
-                final showRank = showBoardCoordinates && col == 0;
-                final showFile = showBoardCoordinates && row == 7;
-                final state = (
-                  dark, selected, legalTarget, captureTarget, lastMoveSquare,
-                  lastCapture, checkedKing, decisiveMove, idleHintSource,
-                  idleHintTarget, kingFallen, palette, premiumTexture, piece,
-                  showRank, showFile,
-                );
-                final cached = _tiles[square];
-                if (cached != null && cached.$1 == state) return cached.$2;
-                final tile = BoardSquare(
-                  key: ValueKey<String>('square-$square'),
-                  square: square,
-                  dark: dark,
-                  selected: selected,
-                  legalTarget: legalTarget,
-                  captureTarget: captureTarget,
-                  lastMoveSquare: lastMoveSquare,
-                  lastCapture: lastCapture,
-                  checkedKing: checkedKing,
-                  decisiveMove: decisiveMove,
-                  idleHintSource: idleHintSource,
-                  idleHintTarget: idleHintTarget,
-                  kingFallen: kingFallen,
-                  palette: palette,
-                  premiumTexture: premiumTexture,
-                  piece: piece,
-                  showRank: showRank,
-                  showFile: showFile,
-                  onTap: () => widget.onSquareTap(square),
-                );
-                _tiles[square] = (state, tile);
-                return tile;
-              },
+            RepaintBoundary(
+              child: _boardGrid((
+                flipped, showBoardCoordinates, palette, premiumTexture,
+                selectedSquare, lastFromSquare, lastToSquare, lastCaptureSquare,
+                checkedKingSquare, decisiveSquare, moveAnimating,
+                widget.fallenKingSquare, widget.fallenKingWhite,
+                widget.idleHintFrom, widget.idleHintTo,
+              ), () => GridView.builder(
+                // The portal board has no off-screen cells to preserve.
+                addAutomaticKeepAlives: !ZokoPreview.enabled,
+                // Board coordinates and animation overlays share the same origin.
+                // Do not inherit status/navigation-bar padding from MediaQuery.
+                padding: EdgeInsets.zero,
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 8,
+                ),
+                itemCount: 64,
+                itemBuilder: (BuildContext context, int index) {
+                  final int row = index ~/ 8;
+                  final int col = index % 8;
+                  final int file = flipped ? 7 - col : col;
+                  final int rank = flipped ? row + 1 : 8 - row;
+                  final String square = '${String.fromCharCode(97 + file)}$rank';
+                  final bool dark = (row + col).isOdd;
+                  final bool selected = square == selectedSquare;
+                  final bool kingFallen = square == widget.fallenKingSquare;
+                  // A checkmating move must leave the losing king visible.  Do
+                  // not let the short destination-piece animation hide it, and
+                  // recover gracefully from older saved positions that removed
+                  // the king instead of ending on checkmate.
+                  final ChessPiece? boardPiece = pieces[square];
+                  final ChessPiece? piece = kingFallen
+                      ? (boardPiece ??
+                            ChessPiece('K', widget.fallenKingWhite ?? true))
+                      : moveAnimating && square == lastToSquare
+                      ? null
+                      : boardPiece;
+                  final bool legalTarget = legalTargets.contains(square);
+                  final bool captureTarget =
+                      legalTarget && piece != null && square != selectedSquare;
+                  final bool lastMoveSquare =
+                      square == lastFromSquare || square == lastToSquare;
+                  final bool lastCapture = square == lastCaptureSquare;
+                  final bool checkedKing = square == checkedKingSquare;
+                  final bool decisiveMove = square == decisiveSquare;
+                  final bool idleHintSource = square == widget.idleHintFrom;
+                  final bool idleHintTarget = square == widget.idleHintTo;
+                  final showRank = showBoardCoordinates && col == 0;
+                  final showFile = showBoardCoordinates && row == 7;
+                  final state = (
+                    dark, selected, legalTarget, captureTarget, lastMoveSquare,
+                    lastCapture, checkedKing, decisiveMove, idleHintSource,
+                    idleHintTarget, kingFallen, palette, premiumTexture, piece,
+                    showRank, showFile,
+                  );
+                  final cached = _tiles[square];
+                  if (cached != null && cached.$1 == state) return cached.$2;
+                  final tile = BoardSquare(
+                    key: ValueKey<String>('square-$square'),
+                    square: square,
+                    dark: dark,
+                    selected: selected,
+                    legalTarget: legalTarget,
+                    captureTarget: captureTarget,
+                    lastMoveSquare: lastMoveSquare,
+                    lastCapture: lastCapture,
+                    checkedKing: checkedKing,
+                    decisiveMove: decisiveMove,
+                    idleHintSource: idleHintSource,
+                    idleHintTarget: idleHintTarget,
+                    kingFallen: kingFallen,
+                    palette: palette,
+                    premiumTexture: premiumTexture,
+                    piece: piece,
+                    showRank: showRank,
+                    showFile: showFile,
+                    onTap: () => widget.onSquareTap(square),
+                  );
+                  _tiles[square] = (state, tile);
+                  return tile;
+                },
+              )),
             ),
             Positioned.fill(
               child: IgnorePointer(
@@ -835,7 +896,7 @@ class _ChessBoardState extends State<ChessBoard> {
                       color: Colors.white.withValues(alpha: 0.18),
                       width: 1.2,
                     ),
-                    boxShadow: <BoxShadow>[
+                    boxShadow: ZokoPreview.enabled ? null : <BoxShadow>[
                       BoxShadow(
                         color: Colors.white.withValues(alpha: 0.10),
                         blurRadius: 18,
@@ -862,7 +923,7 @@ class _ChessBoardState extends State<ChessBoard> {
                     key: ValueKey<String>(
                       'move-trail-$lastFromSquare-$lastToSquare-$flipped',
                     ),
-                    tween: Tween<double>(begin: 0, end: 1),
+                    tween: Tween<double>(begin: ZokoPreview.reduceEffects ? 1 : 0, end: 1),
                     duration: const Duration(milliseconds: 560),
                     curve: Curves.easeOutCubic,
                     builder:
@@ -1009,8 +1070,10 @@ class LastMoveTrailPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
-    canvas.drawPath(trail, shadow);
-    canvas.drawPath(trail, glow);
+    if (!ZokoPreview.reduceEffects) {
+      canvas.drawPath(trail, shadow);
+      canvas.drawPath(trail, glow);
+    }
     canvas.drawPath(trail, line);
     canvas.drawCircle(
       start,
@@ -1072,6 +1135,21 @@ class MoveAndCaptureOverlay extends StatelessWidget {
         final double cell = constraints.maxWidth / 8;
         final Offset start = _topLeft(from, cell);
         final Offset target = _topLeft(to, cell);
+        // Keep the image widgets stable while only their transforms change.
+        final moving = RepaintBoundary(
+          child: ChessCoin(
+            piece: movedPiece,
+            selected: false,
+            accent: const Color(0xFFFFD166),
+          ),
+        );
+        final victim = capturedPiece == null ? null : RepaintBoundary(
+          child: ChessCoin(
+            piece: capturedPiece!,
+            selected: false,
+            accent: const Color(0xFFFF3158),
+          ),
+        );
         return TweenAnimationBuilder<double>(
           tween: Tween<double>(begin: 0, end: 1),
           duration: Duration(milliseconds: capturedPiece == null ? 360 : 430),
@@ -1090,19 +1168,18 @@ class MoveAndCaptureOverlay extends StatelessWidget {
               clipBehavior: Clip.none,
               children: <Widget>[
                 Positioned(
-                  key: ValueKey<String>(
-                    'moving-piece-${movedPiece.white}-${movedPiece.code}',
-                  ),
-                  left: travel.dx,
-                  top: travel.dy + lift,
+                  left: 0,
+                  top: 0,
                   width: cell,
                   height: cell,
-                  child: Transform.rotate(
-                    angle: math.sin(math.pi * progress) * 0.12,
-                    child: ChessCoin(
-                      piece: movedPiece,
-                      selected: false,
-                      accent: const Color(0xFFFFD166),
+                  child: Transform.translate(
+                    offset: Offset(travel.dx, travel.dy + lift),
+                    child: Transform.rotate(
+                      key: ValueKey<String>(
+                        'moving-piece-${movedPiece.white}-${movedPiece.code}',
+                      ),
+                      angle: math.sin(math.pi * progress) * 0.12,
+                      child: moving,
                     ),
                   ),
                 ),
@@ -1126,11 +1203,7 @@ class MoveAndCaptureOverlay extends StatelessWidget {
                         ),
                         child: Transform.rotate(
                           angle: hitDirection * impactProgress * math.pi * 1.65,
-                          child: ChessCoin(
-                            piece: capturedPiece!,
-                            selected: false,
-                            accent: const Color(0xFFFF3158),
-                          ),
+                          child: victim,
                         ),
                       ),
                     ),
@@ -1145,6 +1218,27 @@ class MoveAndCaptureOverlay extends StatelessWidget {
 }
 
 class BoardSquare extends StatelessWidget {
+  Widget _squareHighlight(BuildContext context, {
+    required Key? key,
+    required double glow,
+    required ValueWidgetBuilder<double> builder,
+    required Widget child,
+  }) {
+    // The portal already renders the end state immediately. Avoid a ticker
+    // and the extra rebuild of a zero-duration tween for each changed tile.
+    if (ZokoPreview.enabled) {
+      return KeyedSubtree(key: key, child: builder(context, glow, child));
+    }
+    return TweenAnimationBuilder<double>(
+      key: key,
+      tween: Tween<double>(begin: 0, end: glow),
+      duration: const Duration(milliseconds: 420),
+      curve: Curves.easeOutCubic,
+      builder: builder,
+      child: child,
+    );
+  }
+
   const BoardSquare({
     required this.square,
     required this.dark,
@@ -1235,287 +1329,323 @@ class BoardSquare extends StatelessWidget {
 
     final bool idleHint = idleHintSource || idleHintTarget;
 
-    return ClipRect(
-      child: InkWell(
-        key: idleHintSource
-            ? const ValueKey<String>('idle-hint-source')
-            : idleHintTarget
-            ? const ValueKey<String>('idle-hint-target')
-            : null,
-        onTap: onTap,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(
-            begin: 0,
-            end:
-                selected ||
-                    legalTarget ||
-                    lastCapture ||
-                    checkedKing ||
-                    decisiveMove ||
-                    idleHint
-                ? 1
-                : 0,
-          ),
-          duration: const Duration(milliseconds: 420),
-          curve: Curves.easeOutCubic,
-          builder: (BuildContext context, double glow, Widget? child) {
-            return AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: <Color>[
-                    Color.alphaBlend(
-                      Colors.white.withValues(
-                        alpha: dark || isWalnut ? .10 : .22,
-                      ),
-                      squareColor,
-                    ),
-                    squareColor,
-                    Color.alphaBlend(
-                      Colors.black.withValues(alpha: dark ? 0.18 : 0.08),
-                      squareColor,
-                    ),
-                  ],
-                  stops: const <double>[0, 0.48, 1],
-                ),
-                border: Border.all(
-                  color: idleHint
-                      ? const Color(0xFF68C8FF)
-                      : selected
-                      ? const Color(0xFFF8E7B0)
-                      : showLastMoveOutline
-                      ? lastMoveOutline
-                      : (dark ? Colors.black : Colors.white).withValues(
-                          alpha: 0.08,
-                        ),
-                  width: idleHint
-                      ? 3.2
-                      : selected
-                      ? 3
-                      : showLastMoveOutline
-                      ? 2
-                      : 1,
-                ),
-                boxShadow: <BoxShadow>[
-                  if (idleHint)
-                    BoxShadow(
-                      color: const Color(0xFF42B8FF)
-                          .withValues(alpha: 0.9 * glow),
-                      blurRadius: 26,
-                      spreadRadius: 5,
-                    ),
-                  if (legalTarget)
-                    BoxShadow(
-                      color: const Color(0xFFBDE6FF)
-                          .withValues(alpha: 0.72 * glow),
-                      blurRadius: 22,
-                      spreadRadius: 4,
-                    ),
-                  if (lastCapture || captureTarget)
-                    BoxShadow(
-                      color: const Color(0xFFFF1744)
-                          .withValues(alpha: 0.55 * glow),
-                      blurRadius: 24,
-                      spreadRadius: 3,
-                    ),
-                  if (checkedKing)
-                    BoxShadow(
-                      color: const Color(0xFFFF1744)
-                          .withValues(alpha: 0.9 * glow),
-                      blurRadius: 28,
-                      spreadRadius: 5,
-                    ),
-                  if (decisiveMove)
-                    BoxShadow(
-                      color: palette.accent.withValues(alpha: 0.8 * glow),
-                      blurRadius: 24,
-                      spreadRadius: 4,
-                    ),
-                ],
+    final coin = piece == null
+        ? null
+        : ChessCoin(
+            key: ValueKey<String>('$square-${piece!.white}-${piece!.code}'),
+            piece: piece!,
+            selected: selected,
+            accent: palette.accent,
+          );
+    final tile = _squareHighlight(
+      context,
+      // Changing a hint during a pointer gesture must not replace InkWell.
+      key: idleHintSource
+        ? const ValueKey<String>('idle-hint-source')
+        : idleHintTarget
+        ? const ValueKey<String>('idle-hint-target')
+        : null,
+      glow:
+            selected ||
+                legalTarget ||
+                lastCapture ||
+                checkedKing ||
+                decisiveMove ||
+                idleHint
+            ? 1
+            : 0,
+      builder: (BuildContext context, double glow, Widget? child) {
+        if (ZokoPreview.reduceEffects) {
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              color: squareColor,
+              border: Border.all(
+                color: idleHint ? const Color(0xFF68C8FF)
+                    : selected ? const Color(0xFFF8E7B0)
+                    : showLastMoveOutline ? lastMoveOutline
+                    : (dark ? Colors.black : Colors.white).withValues(alpha: .08),
+                width: idleHint || selected ? 3 : showLastMoveOutline ? 2 : 1,
               ),
-              child: child,
-            );
-          },
-          child: Stack(
-            clipBehavior: Clip.hardEdge,
-            children: <Widget>[
-              Positioned.fill(
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: <Color>[
-                          Colors.white.withValues(
-                            alpha: dark || isWalnut ? .045 : .09,
-                          ),
-                          Colors.transparent,
-                          Colors.black.withValues(alpha: dark ? 0.10 : 0.045),
-                        ],
-                      ),
-                    ),
+            ),
+            child: child,
+          );
+        }
+        final decoration = BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: <Color>[
+                Color.alphaBlend(
+                  Colors.white.withValues(
+                    alpha: dark || isWalnut ? .10 : .22,
                   ),
+                  squareColor,
                 ),
-              ),
-              Center(
-                child: AnimatedScale(
-                  duration: const Duration(milliseconds: 360),
-                  curve: Curves.easeOutBack,
-                  scale: legalTarget && piece == null ? 1 : 0,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(12),
-                      gradient: RadialGradient(
-                        colors: <Color>[
-                          Colors.white.withValues(alpha: 0.92),
-                          const Color(0xFFCBEAFF).withValues(alpha: 0.72),
-                          const Color(0xFF6DBDFF).withValues(alpha: 0.28),
-                        ],
-                      ),
-                      boxShadow: <BoxShadow>[
-                        BoxShadow(
-                          color: const Color(0xFF8EDBFF)
-                              .withValues(alpha: 0.72),
-                          blurRadius: 24,
-                          spreadRadius: 5,
-                        ),
-                        BoxShadow(
-                          color: Colors.white.withValues(alpha: 0.42),
-                          blurRadius: 8,
-                          spreadRadius: -1,
-                        ),
-                      ],
-                    ),
-                    child: const SizedBox(width: 28, height: 28),
-                  ),
+                squareColor,
+                Color.alphaBlend(
+                  Colors.black.withValues(alpha: dark ? 0.18 : 0.08),
+                  squareColor,
                 ),
-              ),
-              if (captureTarget)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: const Color(0xFFFF1744),
-                          width: 4,
-                        ),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: const Color(0xFFFF1744)
-                                .withValues(alpha: 0.72),
-                            blurRadius: 20,
-                            spreadRadius: 3,
-                          ),
-                        ],
-                      ),
+              ],
+              stops: const <double>[0, 0.48, 1],
+            ),
+            border: Border.all(
+              color: idleHint
+                  ? const Color(0xFF68C8FF)
+                  : selected
+                  ? const Color(0xFFF8E7B0)
+                  : showLastMoveOutline
+                  ? lastMoveOutline
+                  : (dark ? Colors.black : Colors.white).withValues(
+                      alpha: 0.08,
                     ),
-                  ),
+              width: idleHint
+                  ? 3.2
+                  : selected
+                  ? 3
+                  : showLastMoveOutline
+                  ? 2
+                  : 1,
+            ),
+            boxShadow: ZokoPreview.reduceEffects ? null : <BoxShadow>[
+              if (idleHint)
+                BoxShadow(
+                  color: const Color(0xFF42B8FF)
+                      .withValues(alpha: 0.9 * glow),
+                  blurRadius: 26,
+                  spreadRadius: 5,
+                ),
+              if (legalTarget)
+                BoxShadow(
+                  color: const Color(0xFFBDE6FF)
+                      .withValues(alpha: 0.72 * glow),
+                  blurRadius: 22,
+                  spreadRadius: 4,
+                ),
+              if (lastCapture || captureTarget)
+                BoxShadow(
+                  color: const Color(0xFFFF1744)
+                      .withValues(alpha: 0.55 * glow),
+                  blurRadius: 24,
+                  spreadRadius: 3,
                 ),
               if (checkedKing)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: const Color(0xFFFFD1D8),
-                          width: 4,
-                        ),
-                        boxShadow: <BoxShadow>[
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.48),
-                            blurRadius: 9,
-                            spreadRadius: -2,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                BoxShadow(
+                  color: const Color(0xFFFF1744)
+                      .withValues(alpha: 0.9 * glow),
+                  blurRadius: 28,
+                  spreadRadius: 5,
                 ),
-              if (kingFallen)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: _CheckmateSquareEffect(
-                      key: ValueKey<String>('checkmate-effect-$square'),
-                    ),
-                  ),
-                ),
-              Center(
-                child: piece == null
-                    ? const SizedBox.shrink()
-                    : TweenAnimationBuilder<double>(
-                        key: ValueKey<String>('king-fall-$square-$kingFallen'),
-                        tween: Tween<double>(begin: 0, end: kingFallen ? 1 : 0),
-                        duration: const Duration(milliseconds: 900),
-                        curve: Curves.easeInOutBack,
-                        builder:
-                            (BuildContext context, double fall, Widget? child) {
-                              return Transform.translate(
-                                offset: Offset(0, fall * 3),
-                                child: Transform.rotate(
-                                  alignment: Alignment.center,
-                                  angle:
-                                      (piece!.white ? 1 : -1) *
-                                      math.pi *
-                                      .44 *
-                                      fall,
-                                  child: child,
-                                ),
-                              );
-                            },
-                        child: ChessCoin(
-                          key: ValueKey<String>(
-                            '$square-${piece!.white}-${piece!.code}',
-                          ),
-                          piece: piece!,
-                          selected: selected,
-                          accent: palette.accent,
-                        ),
-                      ),
-              ),
-              if (showRank)
-                Positioned(
-                  top: 4,
-                  left: 5,
-                  child: Text(
-                    square.substring(1),
-                    style: TextStyle(
-                      color: coordinateColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              if (showFile)
-                Positioned(
-                  right: 5,
-                  bottom: 3,
-                  child: Text(
-                    square.substring(0, 1),
-                    style: TextStyle(
-                      color: coordinateColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-              if (lastCapture)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: CaptureBurst(
-                      key: ValueKey<String>(
-                        'capture-burst-$square-${piece?.white}-${piece?.code}',
-                      ),
-                    ),
-                  ),
+              if (decisiveMove)
+                BoxShadow(
+                  color: palette.accent.withValues(alpha: 0.8 * glow),
+                  blurRadius: 24,
+                  spreadRadius: 4,
                 ),
             ],
+          );
+        if (ZokoPreview.enabled) {
+          return Container(decoration: decoration, child: child);
+        }
+        return AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          decoration: decoration,
+          child: child,
+        );
+      },
+      child: Stack(
+        clipBehavior: Clip.hardEdge,
+        children: <Widget>[
+          if (!ZokoPreview.reduceEffects)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      Colors.white.withValues(
+                        alpha: dark || isWalnut ? .045 : .09,
+                      ),
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: dark ? 0.10 : 0.045),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-        ),
+          Center(
+            child: AnimatedScale(
+              duration: ZokoPreview.reduceEffects
+                  ? Duration.zero
+                  : const Duration(milliseconds: 360),
+              curve: Curves.easeOutBack,
+              scale: legalTarget && piece == null ? 1 : 0,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(12),
+                  gradient: RadialGradient(
+                    colors: <Color>[
+                      Colors.white.withValues(alpha: 0.92),
+                      const Color(0xFFCBEAFF).withValues(alpha: 0.72),
+                      const Color(0xFF6DBDFF).withValues(alpha: 0.28),
+                    ],
+                  ),
+                  boxShadow: ZokoPreview.reduceEffects ? null : <BoxShadow>[
+                    BoxShadow(
+                      color: const Color(0xFF8EDBFF)
+                          .withValues(alpha: 0.72),
+                      blurRadius: 24,
+                      spreadRadius: 5,
+                    ),
+                    BoxShadow(
+                      color: Colors.white.withValues(alpha: 0.42),
+                      blurRadius: 8,
+                      spreadRadius: -1,
+                    ),
+                  ],
+                ),
+                child: const SizedBox(width: 28, height: 28),
+              ),
+            ),
+          ),
+          if (captureTarget)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: const Color(0xFFFF1744),
+                      width: 4,
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: const Color(0xFFFF1744)
+                            .withValues(alpha: 0.72),
+                        blurRadius: 20,
+                        spreadRadius: 3,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (checkedKing)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: const Color(0xFFFFD1D8),
+                      width: 4,
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.48),
+                        blurRadius: 9,
+                        spreadRadius: -2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (kingFallen)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: _CheckmateSquareEffect(
+                  key: ValueKey<String>('checkmate-effect-$square'),
+                ),
+              ),
+            ),
+          Center(
+            child: coin == null
+                ? const SizedBox.shrink()
+                : ZokoPreview.enabled && !kingFallen
+                ? coin
+                : TweenAnimationBuilder<double>(
+                    key: ValueKey<String>('king-fall-$square-$kingFallen'),
+                    tween: Tween<double>(begin: 0, end: kingFallen ? 1 : 0),
+                    duration: const Duration(milliseconds: 900),
+                    curve: Curves.easeInOutBack,
+                    builder:
+                        (BuildContext context, double fall, Widget? child) {
+                          return Transform.translate(
+                            offset: Offset(0, fall * 3),
+                            child: Transform.rotate(
+                              alignment: Alignment.center,
+                              angle:
+                                  (piece!.white ? 1 : -1) *
+                                  math.pi *
+                                  .44 *
+                                  fall,
+                              child: child,
+                            ),
+                          );
+                        },
+                    child: coin,
+                  ),
+          ),
+          if (showRank)
+            Positioned(
+              top: 4,
+              left: 5,
+              child: Text(
+                square.substring(1),
+                style: TextStyle(
+                  color: coordinateColor,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          if (showFile)
+            Positioned(
+              right: 5,
+              bottom: 3,
+              child: Text(
+                square.substring(0, 1),
+                style: TextStyle(
+                  color: coordinateColor,
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          if (lastCapture)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CaptureBurst(
+                  key: ValueKey<String>(
+                    'capture-burst-$square-${piece?.white}-${piece?.code}',
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
+    );
+    // Avoid starting an ink animation for every mouse crossing. A transparent
+    // InkWell highlight still schedules frames before the tap is processed.
+    return ClipRect(
+      child: ZokoPreview.reduceEffects
+          ? FocusableActionDetector(
+              mouseCursor: SystemMouseCursors.click,
+              actions: {
+                ActivateIntent: CallbackAction<ActivateIntent>(
+                  onInvoke: (_) { onTap(); return null; },
+                ),
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onTap,
+                child: tile,
+              ),
+            )
+          : InkWell(onTap: onTap, child: tile),
     );
   }
 }
@@ -1867,7 +1997,7 @@ class ChessCoin extends StatelessWidget {
     Widget pieceImage(String asset) => Image.asset(
       asset,
       fit: BoxFit.contain,
-      filterQuality: FilterQuality.high,
+      filterQuality: ZokoPreview.reduceEffects ? FilterQuality.low : FilterQuality.high,
       frameBuilder: kIsWeb
           ? (context, child, frame, synchronouslyLoaded) => frame == null
                 ? _classicPiece(pieceSize, addShadow: false)

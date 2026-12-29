@@ -11,6 +11,7 @@ class EngineApi {
     required String fen,
     required int level,
     Duration timeout = const Duration(seconds: 5),
+    bool quickReply = false,
   }) async {
     final http.Response response;
     final client = http.Client();
@@ -19,7 +20,11 @@ class EngineApi {
           .post(
             Uri.parse('${AppConfig.apiBaseUrl}/api/v1/engine/best-move'),
             headers: const <String, String>{'Content-Type': 'application/json'},
-            body: jsonEncode(<String, Object>{'fen': fen, 'level': level}),
+            body: jsonEncode(<String, Object>{
+              'fen': fen,
+              'level': level,
+              if (quickReply) 'quickReply': true,
+            }),
           )
           .timeout(timeout);
     } catch (_) {

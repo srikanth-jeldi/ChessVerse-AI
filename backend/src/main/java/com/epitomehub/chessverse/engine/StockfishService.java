@@ -70,7 +70,7 @@ public class StockfishService implements GamePositionAnalyzer {
 
         int levelIndex = request.level() - 1;
         int targetElo = ELO_LEVELS.get(levelIndex);
-        int moveTimeMs = MOVE_TIMES_MS.get(levelIndex);
+        int moveTimeMs = request.searchTime(MOVE_TIMES_MS.get(levelIndex));
         String bestMove = search(fen, "movetime " + moveTimeMs, targetElo, 1, this::readBestMove);
         if (bestMove == null || bestMove.equals("(none)")) {
             throw new EngineException(HttpStatus.UNPROCESSABLE_ENTITY, "No legal engine move is available.");

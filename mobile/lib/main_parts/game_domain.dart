@@ -447,7 +447,26 @@ double _aiPieceValue(String code) => switch (code) {
   _ => 0.0,
 };
 
-/// Cheap ordering for the browser's bounded deep-analysis shortlist.
+/// Decide before fetching Stockfish so a local turn never waits on the API.
+bool browserUsesEngine(int level, double roll) =>
+    level >= 4 && roll < aiProfileFor(level).engineMoveProbability;
+
+// StockfishService.MOVE_TIMES_MS plus transport and engine startup time.
+// Timing out before the search finishes also forces local scoring on the UI thread.
+Duration browserEngineTimeout(int level) {
+  const searchMs = [100, 130, 170, 230, 320, 450, 650, 900, 1200, 1600];
+  return Duration(milliseconds: (searchMs[level - 1] + 550).clamp(900, 2150));
+}
+
+/// Yield only when a browser turn has used its CPU slice. Scheduling a
+/// separate timer for every piece queues even blocked pawns behind rendering.
+class BrowserMoveBudget {
+  final _watch = Stopwatch()..start();
+
+  bool get exhausted => _watch.elapsedMicroseconds >= 6000;
+  void resume() => _watch.reset();
+}
+
 double rankBrowserAiCandidate(
   String from,
   String to,
@@ -459,14 +478,25 @@ double rankBrowserAiCandidate(
     return double.negativeInfinity;
   }
   final after = ChessRules.applyMove(from, to, pieces);
+  return _browserMoveScore(
+    moving, pieces[to], to, after, ChessRules.isKingInCheck(!aiPlaysWhite, after),
+  );
+}
+
+double _browserMoveScore(
+  ChessPiece moving,
+  ChessPiece? captured,
+  String to,
+  Map<String, ChessPiece> after,
+  bool givesCheck,
+) {
+  final aiPlaysWhite = moving.white;
   final target = ChessRules.positionOf(to);
-  final captured = pieces[to];
   final bool attacked = after.entries.any(
     (entry) =>
         entry.value.white != aiPlaysWhite &&
         ChessRules.attacksSquare(entry.key, to, after),
   );
-  final bool givesCheck = ChessRules.isKingInCheck(!aiPlaysWhite, after);
   final bool mates = givesCheck && !ChessRules.hasAnySafeMove(!aiPlaysWhite, after);
   return (captured == null ? 0 : _aiPieceValue(captured.code) * 12) +
       (mates ? 100000 : givesCheck ? 8 : 0) -
@@ -849,19 +879,48 @@ class ChessRules {
   static List<String> safeLegalTargets(
     String from,
     Map<String, ChessPiece> pieces,
-  ) {
+  ) => safeTargets(from, pieces).toList();
+
+  static Iterable<String> safeTargets(
+    String from,
+    Map<String, ChessPiece> pieces, {
+    Set<String>? restrictTo,
+  }) {
     final ChessPiece? piece = pieces[from];
     if (piece == null) {
       return <String>[];
     }
 
     return pseudoLegalTargets(from, pieces).where((String target) {
+      if (restrictTo != null && !restrictTo.contains(target)) return false;
       if (pieces[target]?.code == 'K') {
         return false;
       }
       final Map<String, ChessPiece> next = applyMove(from, target, pieces);
       return !isKingInCheck(piece.white, next);
-    }).toList();
+    });
+  }
+
+  // Only a capture or an interposition can save a stationary king.
+  // King moves and en passant are checked separately with their full rules.
+  static Set<String> checkResponses(bool white, Map<String, ChessPiece> pieces) {
+    final attackers = checkingAttackers(white, pieces);
+    if (attackers.length != 1) return <String>{};
+    final from = attackers.single;
+    final targets = <String>{from};
+    if (!const {'R', 'Q', 'B'}.contains(pieces[from]?.code)) return targets;
+    final king = positionOf(kingSquare(white, pieces)!);
+    final attacker = positionOf(from);
+    final dx = (attacker.file - king.file).sign;
+    final dy = (attacker.rank - king.rank).sign;
+    var x = king.file + dx;
+    var y = king.rank + dy;
+    while (x != attacker.file || y != attacker.rank) {
+      targets.add(squareOf(x, y));
+      x += dx;
+      y += dy;
+    }
+    return targets;
   }
 
   static List<String> pseudoLegalTargets(
@@ -940,7 +999,14 @@ class ChessRules {
   }
 
   static bool isKingInCheck(bool white, Map<String, ChessPiece> pieces) {
-    return checkingAttackers(white, pieces).isNotEmpty;
+    final king = kingSquare(white, pieces);
+    if (king == null) return false;
+    for (final entry in pieces.entries) {
+      if (entry.value.white != white && attacksSquare(entry.key, king, pieces)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   static String? kingSquare(bool white, Map<String, ChessPiece> pieces) {

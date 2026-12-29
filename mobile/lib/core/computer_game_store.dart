@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'config/app_config.dart';
+import '../features/analysis/domain/pgn_position_reconstructor.dart' show standardInitialFen;
 import '../features/auth/data/auth_session_store.dart';
 
 class ComputerGameDraft {
@@ -20,6 +21,20 @@ class ComputerGameDraft {
   int get plyCount => (state['moves'] as List).length;
   double get level => (state['level'] as num).toDouble();
   bool get humanWhite => state['humanWhite'] as bool;
+
+  // Opening the board writes a checkpoint before the first player move.
+  // Keep the checkpoint for revision checks, but don't prompt for it.
+  bool get shouldOfferResume {
+    if (state['result'] != null) return false;
+    final initial = state['initialFen'];
+    if (id.startsWith('custom-') ||
+        (initial is String && initial.isNotEmpty && initial != standardInitialFen)) {
+      return true;
+    }
+    // When the player chose Black, the first ply belongs to the computer.
+    return plyCount >= (humanWhite ? 1 : 2);
+  }
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'updatedAt': updatedAt.toUtc().toIso8601String(),
