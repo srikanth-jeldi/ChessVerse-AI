@@ -79,6 +79,21 @@
     else document.addEventListener('DOMContentLoaded', observeFrame, { once: true });
   }
 
+  // The portal can return a transient HTTP error before Flutter's first
+  // frame. Retry only the CanvasKit loader, never game/API requests.
+  window.chessverseFetchCanvasKit = async url => {
+    try {
+      const response = await fetch(url);
+      if (response.ok || ![408, 500, 502, 503, 504].includes(response.status)) {
+        return response;
+      }
+    } catch (error) {
+      if (error.name !== 'TypeError') throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 400));
+    return fetch(url, { cache: 'reload' });
+  };
+
   const sdkReady = new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = 'https://sdk.zokogames.com/zokogames-sdk-v1.js';
@@ -103,6 +118,12 @@
   });
 
   let pending = sdkReady.then(() => {});
+  let readyReported = false;
+  async function reportReady() {
+    if (readyReported) return;
+    await window.ZokoGames.SDK.game.loadingStop();
+    readyReported = true;
+  }
   window.chessverseZokoEvent = event => {
     pending = pending.then(async () => {
       const sdk = await sdkReady;
@@ -110,9 +131,14 @@
       // Keep the SDK calls explicit for the portal's static integration check.
       switch (event) {
         case 'loadingStop':
-          await window.ZokoGames.SDK.game.loadingStop();
+          await reportReady();
           break;
         case 'gameplayStart':
+          // A direct entry may skip Home. Retry a rejected readiness call
+          // at real input availability without dropping the start event.
+          if (!readyReported) {
+            await reportReady().catch(error => console.warn('ZokoGames loadingStop failed', error));
+          }
           await window.ZokoGames.SDK.game.gameplayStart();
           break;
         case 'gameplayStop':

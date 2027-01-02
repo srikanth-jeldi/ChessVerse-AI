@@ -164,6 +164,15 @@ if ($bootstrap -match 'www\.gstatic\.com|navigator\.serviceWorker') {
 if ($bootstrap -match 'www\.gstatic\.com|serviceWorker|flutter_service_worker\.js') {
     throw 'An external CanvasKit or service worker reference remains in the portal bootstrap.'
 }
+$wasmFetch = 'let a=await fetch(n);if(r&&t&&a.ok)'
+$retryFetch = 'let a=await window.chessverseFetchCanvasKit(n);if(r&&t&&a.ok)'
+if (!$bootstrap.Contains($retryFetch)) {
+    if ([regex]::Matches($bootstrap, [regex]::Escape($wasmFetch)).Count -ne 1) {
+        throw 'Review the new Flutter CanvasKit loader before packaging.'
+    }
+    $bootstrap = $bootstrap.Replace($wasmFetch, $retryFetch)
+    [IO.File]::WriteAllText($bootstrapPath, $bootstrap)
+}
 node --check $bootstrapPath
 if ($LASTEXITCODE -ne 0) { throw 'Invalid portal bootstrap JavaScript.' }
 
